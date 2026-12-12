@@ -1,7 +1,7 @@
 :root {
   --bg: #ffffff; --side: #f5f5f7; --line: #e2e2e6; --text: #1d1d1f; --dim: #6e6e73;
   --soft: #ededf0; --sel: #e3e3e8; --accent: #0a64d8; --onaccent: #ffffff; --ok: #1e7f38; --shade: rgba(0, 0, 0, 0.16);
-  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
   --term-bg: var(--bg); --term-fg: var(--text); --term-cursor: var(--accent); --term-sel: #b3d4ff;
   --term-font: var(--mono); --term-font-size: 13px;
   --nav-w: 256px; --aside-w: 320px;

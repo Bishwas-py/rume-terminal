@@ -17,6 +17,7 @@
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
+  import { base, caps, isKeyLabel, keyFor, keyOf, os, tilde, within } from '$lib/os.svelte';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
   type Asset = { folder: string; path: string; name: string; kind: string; size: number; at: number; by: string };
@@ -237,7 +238,7 @@
   const readyLater = (later: Later) => tell({ kind: 'ready', later });
 
   function openFile(path: string, folder?: string) {
-    const owner = folders.filter((f) => path.startsWith(f.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]?.path;
+    const owner = folders.filter((f) => within(path, f.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
     const f = folder ?? owner ?? current;
     if (!f) return;
     const id = sideTab(f, `file:${path}`, nameOf(path));
@@ -252,13 +253,11 @@
   }
 
   async function openPrinted(path: string) {
-    const full = path.replace(/^~(?=\/)/, home);
+    const full = path.replace(/^~(?=\/)/, os.home);
     if ((await invoke<string | null>('read_file', { path: full }).catch(() => null)) != null) openFile(full);
   }
   let extraIcons = $state<Record<string, string | null>>({});
   const icons = $derived({ ...extraIcons, ...Object.fromEntries(folders.map((f) => [f.path, f.icon])) });
-  const home = $derived(roots.find((r) => r.name === '~')?.path ?? '');
-  const tilde = (p: string) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p);
   const projectRoots = $derived(roots.filter((r) => r.name !== '~'));
   const curPicks = $derived(picks[sid] ?? []);
   const days = $derived(Object.entries(Object.groupBy(log, (e) => dayOf(e.at))));
@@ -267,7 +266,7 @@
     ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),  ]);
 
   const src = (p: string | null | undefined) => (p ? convertFileSrc(p) : '');
-  const nameOf = (p: string) => p.split('/').pop() || p;
+  const nameOf = base;
   const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
   function toggle(which: 'nav' | 'aside') {
     if (which === 'nav') showNav = !showNav;
@@ -436,10 +435,10 @@
         { id: 'open', text: 'Open', action: () => select(f.path) },
         { id: 'tab', text: 'New Tab Here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        { id: 'reveal', text: 'Show in Finder', accelerator: 'CmdOrCtrl+Alt+R', action: () => revealItemInDir(f.path) },
+        { id: 'reveal', text: `Show in ${os.files}`, accelerator: os.keys.reveal, action: () => revealItemInDir(f.path) },
         { id: 'copy', text: 'Copy Path', action: () => navigator.clipboard.writeText(f.path) },
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        { id: 'hide', text: 'Remove from Sidebar', accelerator: 'CmdOrCtrl+Alt+Backspace', enabled: f.name !== '~', action: () => hideFolder(f.path) },
+        { id: 'hide', text: 'Remove from Sidebar', accelerator: os.keys.hide_folder, enabled: f.name !== '~', action: () => hideFolder(f.path) },
       ],
     });
     menu.popup();
@@ -502,7 +501,7 @@
     if (!f?.pinned && !f?.root) {
       const [icon, category] = await invoke<[string | null, string]>('add_folder', { path });
       if (f) f.pinned = true;
-      else folders.push({ path, name: nameOf(path), last: '', at: Date.now(), icon, category, harness: 'zsh', root: false, said: null, pinned: true });
+      else folders.push({ path, name: nameOf(path), last: '', at: Date.now(), icon, category, harness: os.shell, root: false, said: null, pinned: true });
     }
     select(path);
   }
@@ -521,7 +520,7 @@
     }).catch(() => []);
     for (const p of found) extraIcons[p.path] ??= p.icon;
     projects = found.map((p) => ({ kind: 'project', title: p.name, sub: tilde(p.path.slice(0, -p.name.length - 1)), folder: p.path }));
-    if (home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: home });
+    if (os.home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: os.home });
   }
 
   async function addFolder() {
@@ -671,7 +670,7 @@
     if (s) { s.done = true; s.state = 'idle'; }
     const f = folders.find((x) => x.path === folderOf(id));
     if (f && !(tabs[f.path] ?? []).some((t) => sess[t] && !sess[t].done)) {
-      f.harness = 'zsh';
+      f.harness = os.shell;
       if (f.state === 'running') f.state = 'idle';
     }
     if (id === sid && picks[id]?.length) placePicks();
@@ -848,7 +847,7 @@
     themeOpen = false;
     if (BUILT_IN.includes(themes.current)) await copyTheme(themes.current);
     if (!folders.some((f) => f.path === themes.dir))
-      folders.push({ path: themes.dir, name: 'themes', last: '', at: Date.now(), icon: null, category: 'notes', harness: 'zsh', root: false, said: null, transient: true });
+      folders.push({ path: themes.dir, name: 'themes', last: '', at: Date.now(), icon: null, category: 'notes', harness: os.shell, root: false, said: null, transient: true });
     select(themes.dir);
     setTimeout(() => invoke('pty_write', { id: active[themes.dir] ?? themes.dir, data: `${harness}\r` }), 800);
   }
@@ -1029,7 +1028,16 @@
     settings: () => (settingsOpen = !settingsOpen),
     reveal: () => current && revealItemInDir(current),
     hide_folder: () => hideFolder(),
+    copy: () => navigator.clipboard.writeText(terms[sid]?.selection() ?? ''),
+    paste: async () => terms[sid]?.paste(await navigator.clipboard.readText()),
   };
+
+  function menuAction(id: string) {
+    const t = id.match(/^tab_(\d)$/);
+    if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
+    else if (t) { const tab = curTabs[+t[1] - 1]; if (tab) show(tab); }
+    else MENU[id]?.();
+  }
 
   function keys(e: KeyboardEvent) {
     if (link && !e.defaultPrevented && handoffKey(e)) return;
@@ -1095,6 +1103,15 @@
       if (!(e.target as HTMLElement).closest?.('input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]')) e.preventDefault();
     };
     addEventListener('contextmenu', noWebMenu);
+    const shortcut = (e: KeyboardEvent) => {
+      const id = keyFor(e);
+      const field = (e.target as HTMLElement)?.closest?.('input, textarea:not(.xterm-helper-textarea)');
+      if (!id || ((id === 'copy' || id === 'paste') && field) || (id === 'copy' && !terms[sid]?.selection())) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) menuAction(id);
+    };
+    addEventListener('keydown', shortcut, true);
     const offs: (() => void)[] = [];
     (async () => {
       indexing = [];
@@ -1132,12 +1149,7 @@
       offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
         if (on && waiting) { openNotice(waiting); waiting = null; }
       }));
-      offs.push(await listen<string>('menu', ({ payload }) => {
-        const t = payload.match(/^tab_(\d)$/);
-        if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
-        else if (t) { const id = curTabs[+t[1] - 1]; if (id) show(id); }
-        else MENU[payload]?.();
-      }));
+      offs.push(await listen<string>('menu', ({ payload }) => menuAction(payload)));
       offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
         terms[id]?.write(data);
         if (id === sid && picks[id]?.length) placePicks();
@@ -1188,7 +1200,7 @@
       for (const s of Object.values(sess)) if (s.state === 'running' && now - s.out > 2500) s.state = 'idle';
       if (Math.floor(now / 1000) % 2 === 0) pollTasks();
     }, 1000);
-    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('contextmenu', noWebMenu); };
+    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
   });
 </script>
 
@@ -1199,20 +1211,27 @@
 {/if}
 
 <div class="app">
-  <header data-tauri-drag-region>
+  <header data-tauri-drag-region class:selfdrawn={os.controls}>
     <div class="seg panels">
-      <button class:on={showNav} aria-pressed={showNav} onclick={() => toggle('nav')} title="⌘B">folders</button>
+      <button class:on={showNav} aria-pressed={showNav} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
     </div>
     <div class="title" data-tauri-drag-region>
       {#if cur}{#if cur.icon}<img class="ticon" src={src(cur.icon)} alt="" />{:else if !cur.root}<span class="ticon dim">{@html svg(cur.category)}</span>{/if}{cur.name} <span class="dim">{[cur.harness, sizes[sid]?.join('×')].filter(Boolean).join('  ')}</span>{/if}
     </div>
     <button class="searchbar" onclick={() => openSearch()}>
       <span>search folders, commands, files</span>
-      {@render keycaps('⌘K')}
+      {@render keycaps(keyOf('search'))}
     </button>
     <div class="seg panels">
-      <button class:on={showAside} aria-pressed={showAside} onclick={() => toggle('aside')} title="⌥⌘B">log</button>
+      <button class:on={showAside} aria-pressed={showAside} onclick={() => toggle('aside')} title={keyOf('toggle_aside')}>log</button>
     </div>
+    {#if os.controls}
+      <div class="wins">
+        <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize">─</button>
+        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label="Maximize">□</button>
+        <button class="shut" onclick={quit} aria-label="Close">×</button>
+      </div>
+    {/if}
   </header>
 
   <div class="body" style:--nav-w="{widths.nav}px" style:--aside-w="{widths.aside}px">
@@ -1226,11 +1245,11 @@
             <span class="dim">{tilde(projectRoots[0].path).slice(0, -projectRoots[0].name.length)}</span><b class="clip">{projectRoots[0].name}</b>
             {#if projectRoots.length > 1}<span class="dim">+{projectRoots.length - 1}</span>{/if}
           {:else}<b class="clip">projects</b>{/if}
-          {@render keycaps('⌘O')}
+          {@render keycaps(keyOf('browse'))}
           <span class="dim">›</span>
         </button>
       </div>
-      <div class="head"><h2>folders</h2><button class="add" onclick={addFolder} aria-label="Add a folder" data-tip="choose a folder in Finder">+</button></div>
+      <div class="head"><h2>folders</h2><button class="add" onclick={addFolder} aria-label="Add a folder" data-tip={`choose a folder in ${os.files}`}>+</button></div>
       {#if followed.length}
         <div class="followed tiny">
           <p>{#each followed as [from, to], i (from)}{#if i}<br />{/if}<b>{nameOf(to)}</b> moved to {tilde(to.slice(0, -nameOf(to).length - 1))}, so Rume followed it.{/each}</p>
@@ -1273,9 +1292,9 @@
             {#if (tabs[f.path]?.length ?? 0) > 1}
               {#each tabs[f.path] as t, i (t)}
                 {@const s = sess[t]}
-                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? `⌘${i + 1}` : undefined}>
+                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>
                   <span class="dim">{i + 1}</span>
-                  <span class="clip">{logs[t] || readers[t] ? titles[t] : s ? s.last : 'zsh'}</span>
+                  <span class="clip">{logs[t] || readers[t] ? titles[t] : s ? s.last : os.shell}</span>
                   <span class="tiny" class:waiting={s?.state === 'waiting'} class:running={s?.state === 'running'}>{s ? stateText(s) : ''}</span>
                 </button>
               {/each}
@@ -1283,7 +1302,7 @@
           </div>
         {/each}
       </div>
-      <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : '⌘O to add your projects'}</p>
+      <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : `${keyOf('browse')} to add your projects`}</p>
     </nav>
     {/if}
 
@@ -1295,8 +1314,8 @@
               ondragstart={(e) => { dragTab = t; e.dataTransfer?.setData('text/plain', ''); }}
               ondragend={() => (dragTab = '')}
               ondragover={(e) => { if (current && dragTab && dragTab !== t) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); moveTab(current, dragTab, t, e.clientX > r.left + r.width / 2); } }}>
-              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={i < 9 ? `⌘${i + 1}` : undefined}>{i + 1} {#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
-              <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title="⌘W">×</button>
+              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>{i + 1} {#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? os.shell}</span></button>
+              <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title={keyOf('close_tab')}>×</button>
             </span>
           {/each}
         </div>
@@ -1326,10 +1345,10 @@
               <p><span class="ok">✓</span> {s.label} <span class="dim">{s.detail}</span></p>
             {/each}
             <p><span class="accent">{SPIN[spin]}</span> <span class="dim">{indexing.length < 6 ? 'reading…' : 'done'}</span></p>
-            <p class="dim">everything stays on this Mac. nothing is sent anywhere.</p>
+            <p class="dim">everything stays on this {os.machine}. nothing is sent anywhere.</p>
           </div>
         {:else if !curTabs.length}
-          <p class="empty dim">{folders.length ? 'pick a folder, or ⌘T for a shell here' : 'open a folder with + to start'}</p>
+          <p class="empty dim">{folders.length ? `pick a folder, or ${keyOf('new_tab')} for a shell here` : 'open a folder with + to start'}</p>
         {/if}
 
         {#if curPicks.length && pickTop !== null}
@@ -1362,9 +1381,9 @@
         {/if}
       </div>
       <footer class="status dim">
-        {#if cur}<span class="clip">{cur.path.replace(/^\/Users\/[^/]+/, '~')}</span>{/if}
-        <span class="grow"></span><span>⌘T tab  ⌘L keep  ⌘F find</span>
-        <button class="themebtn" onclick={() => (themeOpen = !themeOpen)} aria-expanded={themeOpen} title="⌘,">theme {themes.current}</button>
+        {#if cur}<span class="clip">{tilde(cur.path)}</span>{/if}
+        <span class="grow"></span><span>{keyOf('new_tab')} tab  {keyOf('keep')} keep  {keyOf('find')} find</span>
+        <button class="themebtn" onclick={() => (themeOpen = !themeOpen)} aria-expanded={themeOpen} title={keyOf('settings')}>theme {themes.current}</button>
         {#if themeOpen}
           <div class="themes" role="menu">
             {#each themes.list as t (t)}
@@ -1396,7 +1415,7 @@
         <div class="writebox">
           <div class="compose" bind:this={composer} contenteditable="true" role="textbox" tabindex="0" aria-multiline="true" aria-label="Write a thought"
             onkeydown={composerKey} onpaste={composerPaste} oninput={renumber} onclick={composerClick}></div>
-          {#if blank}<div class="writehint" aria-hidden="true">think here, or paste an image. enter keeps it, ⇧enter new line, ⌘L keeps the terminal selection</div>{/if}
+          {#if blank}<div class="writehint" aria-hidden="true">think here, or paste an image. enter keeps it, ⇧enter new line, {keyOf('keep')} keeps the terminal selection</div>{/if}
         </div>
         <div class="entries">
           {#each days as [day, entries] (day)}
@@ -1519,14 +1538,14 @@
   </div>
 {/snippet}
 {#snippet keycaps(combo: string)}
-  <span class="keys">{#each [...combo] as k, i}{#if i}<span class="plus">+</span>{/if}<kbd>{k}</kbd>{/each}</span>
+  <span class="keys">{#each caps(combo) as k, i}{#if i}<span class="plus">+</span>{/if}<kbd>{k}</kbd>{/each}</span>
 {/snippet}
 {#if quitWarn}
-  <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps('⌘Q')} <span class="dim">again quits anyway</span></div>
+  <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps(keyOf('quit'))} <span class="dim">again quits anyway</span></div>
 {/if}
 {#if tip?.text}
   <div class="tip" role="tooltip" use:besideCursor={{ x: tip.x, y: tip.y }}>
-    {#if /^[⌃⌥⇧⌘]*.$/u.test(tip.text)}{@render keycaps(tip.text)}{:else}{tip.text}{/if}
+    {#if isKeyLabel(tip.text)}{@render keycaps(tip.text)}{:else}{tip.text}{/if}
   </div>
 {/if}
 {#if settingsOpen}
@@ -1538,6 +1557,11 @@
   .app { height: 100vh; display: flex; flex-direction: column; }
   header > *, .status > * { zoom: var(--panel-zoom, 1); }
   header { height: calc(38px * var(--panel-zoom, 1)); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 84px; background: var(--side-g); border-bottom: 1px solid var(--line); }
+  header.selfdrawn { padding: 0 0 0 10px; }
+  .wins { display: flex; align-self: stretch; }
+  .wins button { width: 46px; border: 0; border-radius: 0; background: none; color: var(--dim); cursor: pointer; }
+  .wins button:hover { background: var(--line); color: var(--text); }
+  .wins .shut:hover { background: #c42b1c; color: #fff; }
   .tip { position: fixed; z-index: 50; max-width: 320px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg);
     color: var(--text); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 2px 8px var(--shade);
     display: flex; align-items: center; gap: 4px; }

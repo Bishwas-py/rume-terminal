@@ -20,6 +20,7 @@ pub struct Harness {
     pub images: Option<&'static str>,
     pub notes: Option<&'static str>,
     pub bin_dir: Option<&'static str>,
+    pub npm: Option<&'static str>,
     pub resume: Option<&'static str>,
     pub value_flags: &'static [&'static str],
     pub one_run_flags: &'static [&'static str],
@@ -36,6 +37,7 @@ const BARE: Harness = Harness {
     images: None,
     notes: None,
     bin_dir: None,
+    npm: None,
     resume: None,
     value_flags: &[],
     one_run_flags: &[],
@@ -53,6 +55,7 @@ pub static ALL: &[Harness] = &[
         images: Some("claude-"),
         notes: Some("CLAUDE.md"),
         bin_dir: Some(".claude/local"),
+        npm: Some("@anthropic-ai/claude-code"),
         resume: Some("--resume"),
         value_flags: &["--model", "--permission-mode", "--add-dir", "--settings", "--agent", "--mcp-config", "--fallback-model", "--allowedTools", "--disallowedTools", "-r", "--resume"],
         one_run_flags: &["--resume", "-r", "--continue", "-c", "--print", "-p"],
@@ -109,11 +112,15 @@ pub fn saved_in(home: &Path, folder: &str, n: usize) -> Vec<Saved> {
     all
 }
 
+fn running(cmd: &str) -> Option<&'static Harness> {
+    named(core::prog(cmd)).or_else(|| ALL.iter().find(|h| h.npm.is_some_and(|p| cmd.contains(&format!("/{p}/")))))
+}
+
 pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
     let mut stack = vec![shell];
     while let Some(p) = stack.pop() {
         for c in procs.iter().filter(|c| c.ppid == p) {
-            if let Some(h) = named(core::prog(&c.cmd)) {
+            if let Some(h) = running(&c.cmd) {
                 return Some((h, c.pid));
             }
             stack.push(c.pid);
@@ -301,5 +308,13 @@ mod tests {
         assert_eq!(under(&procs, 20).map(|(h, pid)| (h.bin, pid)), Some(("claude", 21)));
         assert!(under(&procs, 1).is_some_and(|(_, pid)| pid == 11 || pid == 21));
         assert!(under(&[p(30, 1, "-zsh"), p(31, 30, "vim")], 30).is_none());
+    }
+
+    #[test]
+    fn an_agent_started_as_an_npm_script_under_node_is_still_found() {
+        let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, secs: 1, cmd: cmd.into() };
+        let win = [p(40, 1, "C:/Program Files/Git/usr/bin/bash --rcfile x -i"), p(41, 40, "C:/nodejs/node C:/Users/me/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/cli.js --resume x")];
+        assert_eq!(under(&win, 40).map(|(h, pid)| (h.bin, pid)), Some(("claude", 41)));
+        assert!(under(&[p(50, 1, "bash"), p(51, 50, "node C:/work/acme/cli.js")], 50).is_none());
     }
 }
