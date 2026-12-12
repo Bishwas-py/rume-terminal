@@ -8,6 +8,7 @@
   import { marks, opensFiles } from '$lib/shape';
   import { isQuestion, recents, remembered, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
+  import { base, isAbs, keyOf, mod, os } from '$lib/os.svelte';
 
   export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
   export type Thinking = { key: string; request: string; folder: string; at: number };
@@ -36,7 +37,7 @@
 
   const KINDS = ['project', 'command', 'file', 'settings', 'qq'];
   const ACTS = ['command', 'settings', 'qq'];
-  const HINT: Record<string, string> = { project: 'every project on this Mac, ⏎ adds it', command: 'push this, kill port 3000, or type c twice', settings: 'change settings, or type s twice', qq: 'quick question, or type q twice' };
+  const HINT: Record<string, string> = { project: `every project on this ${os.machine}, ⏎ adds it`, command: 'push this, kill port 3000, or type c twice', settings: 'change settings, or type s twice', qq: 'quick question, or type q twice' };
   const off = (k: string) => (k === 'qq' && noAi ? 'needs the AI, turn it on in #settings' : '');
   const TWICE: Record<string, string> = { q: 'qq', s: 'settings', c: 'command' };
   let tapped = { key: '', at: 0 };
@@ -90,7 +91,7 @@
     const i = icons[folder];
     return i ? convertFileSrc(i) : null;
   };
-  const name = (p: string) => p.split('/').pop() || p;
+  const name = base;
   const GROUP: Record<string, string> = { session: 'pick up where you left off', usual: 'usually around now', task: 'run here', log: 'latest notes' };
   const empty = $derived(!q.trim() && !scope);
   let resume = $state<{ it: Item; cmd: string; live: number | null } | null>(null);
@@ -136,7 +137,7 @@
       timer = setTimeout(async () => {
         const doable = await invoke<string | null>('is_action', { query: asked }).catch(() => null);
         if (scope !== 'qq' || q.trim() !== asked) return;
-        results = suggest(doable, asked, 'qq only answers. click or ⌘1 to switch, Enter still asks');
+        results = suggest(doable, asked, `qq only answers. click or ${keyOf('tab_1')} to switch, Enter still asks`);
       }, 120);
       return;
     }
@@ -171,7 +172,7 @@
   const suggest = (doable: string | null, text: string, tail: string): Item[] =>
     doable && !off(doable) ? [{ kind: 'do', title: `#${doable} ${text}`, sub: `${doable === 'settings' ? 'this changes how Rume looks or works' : 'this asks for something to be done'}. ${tail}`, folder: '' }] : [];
 
-  const fileItem =(p: string): Item => ({ kind: 'file', title: p.split('/').pop() ?? p, sub: p, folder: current, path: p.startsWith('/') ? p : `${current}/${p.replace(/^\.\//, '')}` });
+  const fileItem =(p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : `${current}/${p.replace(/^\.\//, '')}` });
 
   async function pick(r: Item) {
     if (r.kind === 'session' && r.path) {
@@ -314,7 +315,7 @@
     else if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, results.length - 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); }
     else if (e.key === 'Enter' && scope === 'project') { e.preventDefault(); if (results[active]) onpick(results[active]); }
-    else if (e.key === 'Enter' && e.metaKey && results[active]) pick(results[active]);
+    else if (e.key === 'Enter' && mod(e) && results[active]) pick(results[active]);
     else if (e.key === 'Enter') { e.preventDefault(); ask(); }
   }
 
@@ -343,10 +344,10 @@
     <div class="answer dim">{scope === 'settings' ? 'changing the settings…' : scope === 'command' ? working : `${harness} is thinking…`}</div>
   {:else if planned}
     <div class="answer"><div class="stack"><pre class="shellout">$ {planned}</pre><span class="dim small">{later ? 'Worked out while you were away. ' : ''}{planned.includes('git commit') ? 'Rume wrote this commit for you, so look it over. ' : !later || later.risky ? 'This one can delete or overwrite things. ' : ''}Perform? Enter runs it in {name(current) || '~'}, or change your words.</span></div></div>
-  {:else if answer && scope === 'command' && answer.includes("git isn't on this Mac")}
+  {:else if answer && scope === 'command' && answer.includes(`git isn't on this ${os.machine}`)}
     <div class="answer"><div class="stack">
-      <p>Git isn't on this Mac yet. Apple's free developer tools add it, about a five minute install.</p>
-      <div><button class="do main" onclick={() => { invoke('install_git'); answer = 'The installer is open. Come back here when it finishes and say it again.'; }}>Install developer tools</button></div>
+      <p>Git isn't on this {os.machine} yet. {os.win ? 'Git for Windows installs through winget' : "Apple's free developer tools add it"}, about a five minute install.</p>
+      <div><button class="do main" onclick={() => { invoke('install_git'); answer = 'The installer is open. Come back here when it finishes and say it again.'; }}>{os.win ? 'Install Git' : 'Install developer tools'}</button></div>
     </div></div>
   {:else if ran && scope === 'command'}
     <div class="answer"><Output {...ran} onfile={(p) => pick(fileItem(p))} /></div>
@@ -364,7 +365,7 @@
   <div class="list">
     {#each scopes as k, i (k)}
       <button class="row" class:active={i === active} class:off={!!off(k)} disabled={!!off(k)} onmouseenter={() => (active = i)} onclick={() => setScope(k)}>
-        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || (HINT[k] ?? `only ${k}s`)}</span><span class="dim small key">⌘{i + 1}</span>
+        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || (HINT[k] ?? `only ${k}s`)}</span><span class="dim small key">{keyOf(`tab_${i + 1}`)}</span>
       </button>
     {/each}
     {#each shown ? [] : results as r, i (r.kind + r.title + r.folder + i)}
@@ -376,7 +377,7 @@
           <span class="clip dim small">{r.sub || name(r.folder)}</span>
         </span>
         {#if !empty}<span class="dim small">{r.kind === 'do' ? 'try' : r.kind}</span>{/if}
-        <span class="dim small key">{i < 9 ? `⌘${i + 1}` : ''}</span>
+        <span class="dim small key">{i < 9 ? keyOf(`tab_${i + 1}`) : ''}</span>
       </button>
     {/each}
     {#if unsure.length}
@@ -386,7 +387,7 @@
           <span class="blank hash">?</span>
           <span class="grow">{u.say}</span>
           <span class="dim small">Rume remembers your words</span>
-          <span class="dim small key">⌘{i + 1}</span>
+          <span class="dim small key">{keyOf(`tab_${i + 1}`)}</span>
         </button>
       {/each}
     {/if}
@@ -435,9 +436,9 @@
         {/each}
       {/if}
     {:else if scope === 'project' && !results.length}
-      <p class="dim pad">{q.trim() ? 'No project by that name. ⇧⌘O picks any folder.' : 'Looking…'}</p>
+      <p class="dim pad">{q.trim() ? `No project by that name. ${keyOf('open_folder')} picks any folder.` : 'Looking…'}</p>
     {:else if !acting && q.trim().length > 2 && !scopes.length && !results.length && !answer && !asking}
-      <p class="dim pad">No match on this Mac.{isQuestion(q) && !off('qq') ? ' Enter asks qq.' : ''}</p>
+      <p class="dim pad">No match on this {os.machine}.{isQuestion(q) && !off('qq') ? ' Enter asks qq.' : ''}</p>
     {/if}
   </div>
   {#if look}<pre class="peek">{look}</pre>{/if}

@@ -2,8 +2,10 @@ mod answer;
 mod core;
 mod harness;
 mod intent;
+mod os;
 
-use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_asset, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, parse_lsof_ports, parse_ps, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, printed_paths, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
+use os::{Shell, Slash};
+use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_asset, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, printed_paths, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
 use notify::{EventKind, RecursiveMode, Watcher};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -308,21 +310,33 @@ fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
 }
 
 fn shell() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+    static SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SHELL.get_or_init(os::shell).clone()
+}
+
+fn shell_name() -> String {
+    Shell::label(&shell())
+}
+
+fn in_shell(cmd: &str) -> std::process::Command {
+    let sh = shell();
+    let mut c = os::command(&sh);
+    c.args(Shell::of(&sh).run(cmd));
+    c
 }
 
 fn bin_dirs() -> Vec<PathBuf> {
     let h = home();
     let mut dirs: Vec<PathBuf> = [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].iter().map(|p| h.join(p)).collect();
     dirs.extend(harness::bin_dirs(&h));
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    dirs.extend(os::system_bins());
     dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     dirs
 }
 
 // ponytail: the first installed agent that can answer, in registry order; true "last used" needs per-session tracking of which agent ran.
 fn harness() -> String {
-    harness::first_installed_that_answers(&bin_dirs()).map_or("zsh", |h| h.bin).to_string()
+    harness::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())
 }
 
 fn harness_args(h: &str) -> Vec<&'static str> {
@@ -338,7 +352,7 @@ fn answering() -> impl Iterator<Item = &'static harness::Harness> {
 }
 
 fn answers(bin: &Path, args: &[&str], prompt: &str, limit: std::time::Duration) -> bool {
-    let Ok(mut child) = std::process::Command::new(bin).args(args)
+    let Ok(mut child) = os::command(bin).args(args)
         .env("PATH", std::env::join_paths(bin_dirs()).unwrap_or_default())
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
         .spawn() else { return false };
@@ -375,7 +389,7 @@ async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, ()> {
 fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
     let dirs = bin_dirs();
     let bin = find_bin(h, &dirs).ok_or_else(|| format!("{h} is not installed"))?;
-    let mut child = std::process::Command::new(bin)
+    let mut child = os::command(bin)
         .args(args)
         .env("PATH", std::env::join_paths(&dirs).unwrap_or_default())
         .current_dir(home())
@@ -424,7 +438,7 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     let lines: Vec<&str> = activity.lines().collect();
     *st.events.lock().unwrap() = lines[lines.len().saturating_sub(20_000)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let h = home();
-    let hs = h.to_string_lossy().into_owned();
+    let hs = h.slash();
     if !saved.seeded {
         let first: Vec<String> = recent.iter().map(|r| r.path.clone())
             .filter(|p| !saved.hidden.contains(p) && !saved.folders.contains(p) && Path::new(p).is_dir() && !is_root(Path::new(p), &h))
@@ -445,7 +459,7 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
             changed = true;
             match find_moved(path, saved.ids.get(&p).map(String::as_str), &h, &saved.folders) {
                 Some(new) => {
-                    let new = new.to_string_lossy().into_owned();
+                    let new = new.slash();
                     relink(&app, &st, &mut saved, &p, &new);
                     moved.push((p, new));
                 }
@@ -456,11 +470,13 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     if changed {
         let _ = write_saved(&app, &saved);
     }
-    let mut folders = vec![Folder { root: true, name: "~".into(), ..Folder::new(&hs, String::new(), 0, "zsh") }];
-    let own = saved_path(&app).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let sh = shell_name();
+    let sh = sh.as_str();
+    let mut folders = vec![Folder { root: true, name: "~".into(), ..Folder::new(&hs, String::new(), 0, sh) }];
+    let own = saved_path(&app).parent().map(|d| d.slash()).unwrap_or_default();
     let shown = |p: &String| !saved.hidden.contains(p) && (own.is_empty() || !p.starts_with(&own));
-    folders.extend(saved.roots.iter().filter(|p| **p != hs && shown(p)).map(|p| Folder { root: true, ..Folder::new(p, String::new(), 0, "zsh") }));
-    folders.extend(saved.folders.iter().filter(|p| shown(p) && !folders.iter().any(|f| &f.path == *p)).map(|p| Folder { missing: !Path::new(p).is_dir(), ..Folder::new(p, String::new(), now(), "zsh") }).collect::<Vec<_>>());
+    folders.extend(saved.roots.iter().filter(|p| **p != hs && shown(p)).map(|p| Folder { root: true, ..Folder::new(p, String::new(), 0, sh) }));
+    folders.extend(saved.folders.iter().filter(|p| shown(p) && !folders.iter().any(|f| &f.path == *p)).map(|p| Folder { missing: !Path::new(p).is_dir(), ..Folder::new(p, String::new(), now(), sh) }).collect::<Vec<_>>());
     for r in recent.into_iter().filter(|r| shown(&r.path) && Path::new(&r.path).is_dir()).take(30) {
         if let Some(f) = folders.iter_mut().find(|f| f.path == r.path) {
             if f.at < r.at {
@@ -469,10 +485,10 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
             continue;
         }
         let root = !saved.not_roots.contains(&r.path) && is_root(Path::new(&r.path), &h);
-        folders.push(Folder { root, ..Folder::new(&r.path, r.last, r.at, if root { "zsh" } else { &agent }) });
+        folders.push(Folder { root, ..Folder::new(&r.path, r.last, r.at, if root { sh } else { &agent }) });
     }
     let projects: Vec<&str> = folders.iter().filter(|f| !f.root && !f.missing).map(|f| f.path.as_str()).collect();
-    let usual = common_roots(&h).into_iter().map(|p| p.to_string_lossy().into_owned());
+    let usual = common_roots(&h).into_iter().map(|p| p.slash());
     let mut seen = std::collections::HashSet::new();
     let mut found: Vec<String> = shared_parents(&projects).into_iter().chain(usual)
         .filter(|p| seen.insert(p.to_lowercase()) && *p != hs && shown(p) && !saved.not_roots.contains(p) && !folders.iter().any(|f| f.path == *p) && is_root(Path::new(p), &h))
@@ -480,11 +496,11 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     found.sort_by_cached_key(|p| std::cmp::Reverse(project_count(Path::new(p))));
     let at = folders.iter().take_while(|f| f.root).count();
     for (i, p) in found.iter().enumerate() {
-        folders.insert(at + i, Folder { root: true, ..Folder::new(p, String::new(), 0, "zsh") });
+        folders.insert(at + i, Folder { root: true, ..Folder::new(p, String::new(), 0, sh) });
     }
     let said = read_said(&app);
     for f in folders.iter_mut().filter(|f| !f.root) {
-        f.icon = find_icon(Path::new(&f.path)).map(|p| p.to_string_lossy().into());
+        f.icon = find_icon(Path::new(&f.path)).map(|p| p.slash());
         f.category = category(Path::new(&f.path)).into();
         f.said = said.get(&f.path).map(|s| s.text.clone());
         f.pinned = saved.folders.contains(&f.path);
@@ -512,7 +528,7 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
             let last = st.events.lock().unwrap().iter().rev().find(|e| e.folder == folder && e.cmd.is_some()).map(|e| (e.cmd.clone().unwrap_or_default(), e.at));
             let f = folder.clone();
             let git = tauri::async_runtime::spawn_blocking(move || {
-                std::process::Command::new(git()?).args(["--no-optional-locks", "-C", &f, "status", "--porcelain", "--branch"]).output().ok()
+                os::command(git()?).args(["--no-optional-locks", "-C", &f, "status", "--porcelain", "--branch"]).output().ok()
                     .filter(|o| o.status.success()).and_then(|o| git_brief(&String::from_utf8_lossy(&o.stdout)))
             }).await.ok().flatten();
             fact_line(git, last.as_ref().map(|(c, at)| (c.as_str(), *at)), now())
@@ -558,8 +574,8 @@ async fn index(app: AppHandle) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(450));
     };
     let h = home();
-    let sh = name_of(&shell());
-    let files: Vec<PathBuf> = [".zsh_history", ".bash_history", ".local/share/fish/fish_history"].iter().map(|f| h.join(f)).filter(|p| p.is_file()).collect();
+    let sh = shell_name();
+    let files: Vec<PathBuf> = [".zsh_history", ".bash_history", ".local/share/fish/fish_history", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"].iter().map(|f| h.join(f)).filter(|p| p.is_file()).collect();
     step("finding your shell", format!("{sh}, {} history file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
     let mut cmds: Vec<(u64, String)> = files.iter().flat_map(|f| parse_shell_history(&String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()))).collect();
     let n = cmds.len() as u64;
@@ -654,21 +670,12 @@ fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, Str
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.{}", now(), if ext.is_empty() { "png" } else { &ext }));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    Ok(path.slash())
 }
 
 #[tauri::command]
 fn copy_image(path: String) -> Result<(), String> {
-    const SCRIPT: &str = r#"use framework "AppKit"
-on run argv
-  set img to current application's NSImage's alloc()'s initWithContentsOfFile:(item 1 of argv)
-  if img is missing value then error "not an image"
-  set pb to current application's NSPasteboard's generalPasteboard()
-  pb's clearContents()
-  pb's writeObjects:{img}
-end run"#;
-    let out = std::process::Command::new("/usr/bin/osascript").args(["-e", SCRIPT, &path]).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+    os::copy_image(&path)
 }
 
 #[tauri::command]
@@ -697,7 +704,7 @@ fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
         let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(ev) = res else { return };
             for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
-                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.slash()));
             }
         })
         .map_err(|e| e.to_string())?;
@@ -706,7 +713,7 @@ fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
     }
     let current = read_saved(&app).theme;
     let current = if list.contains(&current) { current } else { "system".into() };
-    Ok(Themes { dir: dir.to_string_lossy().into(), list, current })
+    Ok(Themes { dir: dir.slash(), list, current })
 }
 
 #[tauri::command]
@@ -729,7 +736,7 @@ fn copy_theme(app: AppHandle, from: String, name: String) -> Result<String, Stri
     }
     let body = std::fs::read_to_string(theme_file(&app, &from)?).unwrap_or_default();
     std::fs::write(&to, format!("/* {name}, started from {from}. */\n{body}")).map_err(|e| e.to_string())?;
-    Ok(to.file_stem().unwrap_or_default().to_string_lossy().into())
+    Ok(to.file_stem().unwrap_or_default().slash())
 }
 
 static QUESTIONS: std::sync::OnceLock<intent::Matcher> = std::sync::OnceLock::new();
@@ -743,12 +750,12 @@ fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
         .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten());
     let mut out = Vec::new();
     for project in dirs {
-        let dir_name = project.file_name().to_string_lossy().into_owned();
+        let dir_name = project.file_name().slash();
         let folder = folders.iter().find(|f| path_slug(f) == dir_name).cloned().unwrap_or_default();
         for session in std::fs::read_dir(project.path()).into_iter().flatten().flatten() {
             for img in std::fs::read_dir(session.path().join("images")).into_iter().flatten().flatten() {
                 let at = img.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-                out.push((img.path().to_string_lossy().into_owned(), at, folder.clone()));
+                out.push((img.path().slash(), at, folder.clone()));
             }
         }
     }
@@ -815,7 +822,7 @@ fn install_theme(app: AppHandle, path: String) -> Result<String, String> {
         let css = theme_from(stem, &text).ok_or("not a theme Rume can read")?;
         std::fs::write(&to, css).map_err(|e| e.to_string())?;
     }
-    Ok(to.file_stem().unwrap_or_default().to_string_lossy().into())
+    Ok(to.file_stem().unwrap_or_default().slash())
 }
 
 #[tauri::command]
@@ -844,12 +851,12 @@ async fn clone_repo(text: String, root: String) -> Result<Option<String>, String
     let Some((url, name)) = repo_in(&text) else { return Ok(None) };
     let path = Path::new(&root).join(&name);
     if path.is_dir() {
-        return Ok(Some(path.to_string_lossy().into_owned()));
+        return Ok(Some(path.slash()));
     }
-    let bin = git().ok_or(NO_GIT)?;
+    let bin = git().ok_or_else(|| os::no_git(os::WINDOWS))?;
     let (r, n) = (root.clone(), name.clone());
     let out = tauri::async_runtime::spawn_blocking(move || {
-        std::process::Command::new(bin).args(["clone", &url, &n]).current_dir(&r).output()
+        os::command(bin).args(["clone", &url, &n]).current_dir(&r).output()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -858,13 +865,11 @@ async fn clone_repo(text: String, root: String) -> Result<Option<String>, String
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git clone failed").trim().to_string());
     }
-    Ok(Some(path.to_string_lossy().into_owned()))
+    Ok(Some(path.slash()))
 }
 
-const NO_GIT: &str = "git isn't on this Mac";
-
 fn git() -> Option<PathBuf> {
-    pick_git(|p| p.is_file())
+    pick_git(&os::git_candidates(), |p| p.is_file())
 }
 
 #[tauri::command]
@@ -874,34 +879,23 @@ fn git_ready() -> bool {
 
 #[tauri::command]
 fn install_git() -> Result<(), String> {
-    std::process::Command::new("/usr/bin/xcode-select").arg("--install").status().map_err(|e| e.to_string())?;
-    std::thread::spawn(|| {
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            let up = std::process::Command::new("pgrep").args(["-f", "Install Command Line Developer Tools"]).output().is_ok_and(|o| o.status.success());
-            if up {
-                let _ = std::process::Command::new("open").arg("/System/Library/CoreServices/Install Command Line Developer Tools.app").status();
-                return;
-            }
-        }
-    });
-    Ok(())
+    os::install_git()
 }
 
 fn stdout(args: &[&str]) -> String {
-    std::process::Command::new(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    os::command(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
 fn git_in(dir: &Path) -> impl Fn(&[&str]) -> String + '_ {
     let bin = git();
     move |args: &[&str]| {
-        bin.as_ref().and_then(|b| std::process::Command::new(b).args(args).current_dir(dir).output().ok())
+        bin.as_ref().and_then(|b| os::command(b).args(args).current_dir(dir).output().ok())
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default()
     }
 }
 
 fn or_home(folder: String) -> String {
-    if folder.is_empty() { home().to_string_lossy().into_owned() } else { folder }
+    if folder.is_empty() { home().slash() } else { folder }
 }
 
 fn folder_context(dir: &Path) -> String {
@@ -922,7 +916,7 @@ fn folder_context(dir: &Path) -> String {
         }
     }
     let mut files: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+        .map(|e| e.file_name().slash()).filter(|n| !n.starts_with('.')).collect();
     files.sort();
     files.truncate(40);
     parts.push(format!("files: {}", files.join(", ")));
@@ -938,12 +932,13 @@ async fn command_for(request: String, folder: String, projects: Vec<String>, see
             format!("Links and files recently shown in their terminal, newest last. Use one only when the request clearly refers to something shown there (the preview, that page, that link); otherwise ignore this list:\n{}\n\n", seen.iter().map(|s| format!("- {s}\n")).collect::<String>())
         };
         let here = folder_context(Path::new(&folder));
+        let (machine, sh, launch) = (os::MACHINE, shell_name(), os::launch_hint(os::WINDOWS));
         let prompt = format!(
-            "You are the action bar of a Mac terminal app. Make the request happen; never just print information.\n\
+            "You are the action bar of a {machine} terminal app. Make the request happen; never just print information.\n\
              Request: {request}\n\n\
              If it means finding or opening one of their projects, reply exactly: OPEN <absolute path>\n\
              If it means finding earlier work inside the app (a Claude session or conversation, a prompt, a note, a file), reply exactly: FIND <the few words to search for>\n\
-             Otherwise reply one zsh command that does it, run from {folder}. Launch Mac apps with open -a.\n\
+             Otherwise reply one {sh} command that does it, run from {folder}. {launch}\n\
              Read the folder's current state below and include every step the request needs to succeed from that state, \
              chained with &&. Where a step needs words (a message, a name), write real ones from the actual content.\n\n\
              The folder right now:\n{here}\n\n\
@@ -976,22 +971,16 @@ fn matcher(app: &AppHandle) -> &'static Mutex<intent::Matcher> {
 fn here_for(dir: &Path, projects: Vec<String>, seen: Vec<String>) -> intent::Here {
     let git = git_in(dir);
     let repo = !git(&["rev-parse", "--git-dir"]).is_empty();
-    let listening = core::parse_lsof_ports(&stdout(&["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]));
-    let pids = listening.keys().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-    let cwds: HashMap<u32, String> = if pids.is_empty() { HashMap::new() } else {
-        core::lsof_records(&stdout(&["lsof", "-a", "-d", "cwd", "-p", &pids, "-Fn"])).into_iter()
-            .filter_map(|(pid, f)| f.iter().find(|(t, _)| *t == 'n').map(|(_, n)| (pid, n.to_string()))).collect()
-    };
-    let (h, here) = (home().to_string_lossy().into_owned(), dir.to_string_lossy().into_owned());
+    let listening = os::listening();
+    let cwds = os::cwd_of(&listening.keys().copied().collect::<Vec<_>>());
+    let (h, here) = (home().slash(), dir.slash());
     let mut ports: Vec<(bool, u16)> = listening.iter()
         .filter_map(|(pid, ps)| cwds.get(pid).filter(|c| Path::new(c).starts_with(&h) && **c != h).map(|c| { let away = !Path::new(c).starts_with(&here); ps.iter().map(move |p| (away, *p)) }))
         .flatten().collect();
     ports.sort();
     ports.dedup_by_key(|p| p.1);
-    let apps = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].iter().map(PathBuf::from).chain([home().join("Applications")])
-        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".app").map(str::to_string)).collect();
     intent::Here {
+        win: os::WINDOWS,
         folder: here.clone(),
         git: self::git().is_some(),
         repo,
@@ -1003,7 +992,7 @@ fn here_for(dir: &Path, projects: Vec<String>, seen: Vec<String>) -> intent::Her
         tools: project_tools(dir),
         ports: ports.into_iter().map(|p| p.1).collect(),
         seen,
-        apps,
+        apps: os::apps(),
         projects,
     }
 }
@@ -1057,7 +1046,7 @@ async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
     let live: Vec<(RunView, u32)> = st.runs.lock().unwrap().values_mut()
         .filter_map(|r| matches!(r.child.try_wait(), Ok(None)).then(|| (r.view.clone(), r.child.id()))).collect();
     let mut list = tauri::async_runtime::spawn_blocking(move || {
-        let home = home().to_string_lossy().into_owned();
+        let home = home().slash();
         live.into_iter().map(|(mut v, pid)| {
             let tail = std::fs::read(&v.log).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(4096)..]).into_owned()).unwrap_or_default();
             let lsof = if tail.trim().is_empty() { stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"]) } else { String::new() };
@@ -1117,7 +1106,7 @@ fn history_opened(app: AppHandle, id: String) {
 #[tauri::command]
 fn stop_run(app: AppHandle, st: State<'_, App>, key: String) {
     if let Some(mut r) = st.runs.lock().unwrap().remove(&key) {
-        let _ = std::process::Command::new("kill").args(["-TERM", &format!("-{}", r.child.id())]).status();
+        os::stop_tree(r.child.id());
         let _ = r.child.wait();
         past_state(&app, &r.view.id, "stopped");
     }
@@ -1140,10 +1129,10 @@ async fn run_command(app: AppHandle, cmd: String, title: String, folder: String)
         let log = dir.join(format!("{id}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
-        let child = std::os::unix::process::CommandExt::process_group(std::process::Command::new(shell()).args(["-lc", &cmd]).current_dir(&folder), 0)
+        let child = os::own_group(in_shell(&cmd).current_dir(&folder))
             .stdin(std::process::Stdio::null()).stdout(out).stderr(err).spawn().map_err(|e| e.to_string())?;
         let title = if title.trim().is_empty() { cmd.clone() } else { title.trim().to_string() };
-        let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.to_string_lossy().into_owned(), doing: String::new() };
+        let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.slash(), doing: String::new() };
         runs.insert(key.clone(), Run { view: view.clone(), child });
         view
     };
@@ -1224,7 +1213,7 @@ fn add_folder(app: AppHandle, path: String) -> Result<(Option<String>, String), 
         s.folders.insert(0, path.clone());
     }
     write_saved(&app, &s)?;
-    Ok((find_icon(Path::new(&path)).map(|p| p.to_string_lossy().into()), category(Path::new(&path)).into()))
+    Ok((find_icon(Path::new(&path)).map(|p| p.slash()), category(Path::new(&path)).into()))
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1254,22 +1243,21 @@ impl Default for Settings {
     }
 }
 
-static INODES: std::sync::LazyLock<Mutex<HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+static INODES: std::sync::LazyLock<Mutex<HashMap<String, file_id::FileId>>> = std::sync::LazyLock::new(Default::default);
 
 fn folder_moves(paths: &[String]) -> Vec<(String, Option<String>)> {
-    use std::os::unix::fs::MetadataExt;
     let mut known = INODES.lock().unwrap();
     let mut moves = Vec::new();
     for p in paths {
-        if let Ok(m) = std::fs::metadata(p) {
-            known.insert(p.clone(), m.ino());
+        if let Some(id) = os::file_key(Path::new(p)) {
+            known.insert(p.clone(), id);
             continue;
         }
         let Some(ino) = known.remove(p) else { continue };
         let renamed = Path::new(p).parent().and_then(|dir| std::fs::read_dir(dir).ok()).and_then(|entries| {
-            entries.flatten().map(|e| e.path()).find(|e| e.is_dir() && std::fs::metadata(e).is_ok_and(|m| m.ino() == ino))
+            entries.flatten().map(|e| e.path()).find(|e| e.is_dir() && os::file_key(e) == Some(ino))
         });
-        let renamed = renamed.map(|r| r.to_string_lossy().into_owned());
+        let renamed = renamed.map(|r| r.slash());
         if let Some(r) = &renamed {
             known.insert(r.clone(), ino);
         }
@@ -1382,7 +1370,7 @@ async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: S
         None => {
             let (f, b) = (folder.clone(), branch.clone());
             let out = tauri::async_runtime::spawn_blocking(move || {
-                std::process::Command::new(shell()).args(["-lc", &format!("gh pr view {} --json number,url,state", shell_quote(&b))]).current_dir(&f).output()
+                in_shell(&format!("gh pr view {} --json number,url,state", intent::sh_arg(&b))).current_dir(&f).output()
             })
             .await;
             let pr = out.ok().and_then(|o| o.ok()).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).filter(|v| v["state"] == "OPEN").and_then(|v| {
@@ -1416,10 +1404,6 @@ async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: S
     Extra { pr, about }
 }
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
     let mut ws = st.watchers.lock().unwrap();
     if ws.contains_key(folder) {
@@ -1437,11 +1421,11 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
             if is_ignored(rel) || !p.is_file() {
                 continue;
             }
-            let name = name_of(&p.to_string_lossy());
+            let name = name_of(&p.slash());
             let low = name.to_lowercase();
             if low.contains("icon") || low.contains("logo") || low.contains("favicon") {
                 if let Some(i) = find_icon(&root) {
-                    let _ = app2.emit("icon", (&key, i.to_string_lossy()));
+                    let _ = app2.emit("icon", (&key, i.slash()));
                 }
             }
             if !is_asset(&p, &root) {
@@ -1449,7 +1433,7 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
             }
             let a = Asset {
                 folder: key.clone(),
-                path: p.to_string_lossy().into(),
+                path: p.slash(),
                 name,
                 kind: kind_of(&p).into(),
                 size: std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
@@ -1473,26 +1457,27 @@ fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, rows: u16) ->
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
-    let mut cmd = CommandBuilder::new(shell());
-    cmd.arg("-l");
+    let sh = shell();
+    let mut cmd = CommandBuilder::new(&sh);
     let folder = folder_of(&id).to_string();
     let cwd = nearest_dir(Path::new(&folder));
     if cwd != Path::new(&folder) {
         cmd.env("RUME_GONE", &folder);
     }
     cmd.cwd(&cwd);
-    cmd.env("RUME_GIT", git().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    cmd.env("RUME_GIT", git().map(|p| p.slash()).unwrap_or_default());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "rume");
     // Rume lists the folders itself, so shells open one level down and skip login greetings guarded on SHLVL 1.
     cmd.env("SHLVL", "1");
-    if shell().ends_with("/zsh") {
-        let dir = saved_path(&app).with_file_name("shell");
-        let files = [(".zshenv", include_str!("../shell/zshenv")), (".zprofile", include_str!("../shell/zprofile")), (".zshrc", include_str!("../shell/zshrc"))];
-        if std::fs::create_dir_all(&dir).is_ok() && files.iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok()) {
-            cmd.env("ZDOTDIR", &dir);
-        }
+    let kind = Shell::of(&sh);
+    let dir = saved_path(&app).with_file_name("shell");
+    let ready = !kind.files().is_empty() && std::fs::create_dir_all(&dir).is_ok() && kind.files().iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok());
+    let dir = ready.then_some(dir.as_path());
+    cmd.args(kind.args(dir));
+    for (k, v) in kind.env(dir) {
+        cmd.env(k, v);
     }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
@@ -1521,7 +1506,7 @@ fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, rows: u16) ->
             for p in printed_paths(&tail) {
                 let full = p.strip_prefix("~/").map(|r| home().join(r)).unwrap_or_else(|| PathBuf::from(&p));
                 let full = std::fs::canonicalize(&full).unwrap_or(full);
-                let key = full.to_string_lossy().into_owned();
+                let key = full.slash();
                 let Ok(meta) = std::fs::metadata(&full) else { continue };
                 let fresh = meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < 600);
                 if !meta.is_file() || !fresh || !is_asset(&full, Path::new(&asset_folder)) || !seen.insert(key.clone()) {
@@ -1587,79 +1572,30 @@ fn pty_close(st: State<App>, id: String) {
     }
 }
 
-fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let item = |id: &str, text: &str, key: &str| MenuItemBuilder::with_id(id, text).accelerator(key).build(app);
-    let app_menu = SubmenuBuilder::new(app, "Rume")
-        .about(None)
-        .separator()
-        .item(&item("settings", "Settings…", "CmdOrCtrl+,")?)
-        .separator()
-        .services()
-        .separator()
-        .hide()
-        .hide_others()
-        .show_all()
-        .separator()
-        .item(&item("quit", "Quit Rume", "CmdOrCtrl+Q")?)
-        .build()?;
-    let shell = SubmenuBuilder::new(app, "Shell")
-        .item(&item("new_tab", "New Tab", "CmdOrCtrl+T")?)
-        .item(&item("browse", "Open Project…", "CmdOrCtrl+O")?)
-        .item(&item("open_folder", "Open Folder…", "CmdOrCtrl+Shift+O")?)
-        .item(&item("reveal", "Show Folder in Finder", "CmdOrCtrl+Alt+R")?)
-        .item(&item("hide_folder", "Remove Folder from Sidebar", "CmdOrCtrl+Alt+Backspace")?)
-        .separator()
-        .item(&item("close_tab", "Close Tab", "CmdOrCtrl+W")?)
-        .separator()
-        .item(&item("interrupt", "Send Interrupt", "CmdOrCtrl+.")?)
-        .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit")
-        .undo()
-        .redo()
-        .separator()
-        .cut()
-        .copy()
-        .paste()
-        .item(&item("select_all", "Select All", "CmdOrCtrl+A")?)
-        .separator()
-        .item(&item("find", "Find…", "CmdOrCtrl+F")?)
-        .item(&item("find_sel", "Use Selection for Find", "CmdOrCtrl+E")?)
-        .separator()
-        .item(&item("keep", "Keep Selection in Log", "CmdOrCtrl+L")?)
-        .item(&item("clear", "Clear Scrollback", "CmdOrCtrl+Alt+K")?)
-        .build()?;
-    let view = SubmenuBuilder::new(app, "View")
-        .item(&item("search", "Search Everything…", "CmdOrCtrl+K")?)
-        .item(&item("suggest", "Suggest Commands", "CmdOrCtrl+J")?)
-        .separator()
-        .item(&item("toggle_nav", "Show or Hide Folders", "CmdOrCtrl+B")?)
-        .item(&item("toggle_aside", "Show or Hide Log", "CmdOrCtrl+Alt+B")?)
-        .separator()
-        .item(&item("bigger", "Bigger", "CmdOrCtrl+=")?)
-        .item(&item("smaller", "Smaller", "CmdOrCtrl+-")?)
-        .item(&item("actual", "Actual Size", "CmdOrCtrl+0")?)
-        .separator()
-        .item(&item("top", "Scroll to Top", "CmdOrCtrl+Home")?)
-        .item(&item("bottom", "Scroll to Bottom", "CmdOrCtrl+End")?)
-        .item(&item("page_up", "Page Up", "CmdOrCtrl+PageUp")?)
-        .item(&item("page_down", "Page Down", "CmdOrCtrl+PageDown")?)
-        .separator()
-        .fullscreen()
-        .build()?;
-    let mut window = SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .separator()
-        .item(&item("next_tab", "Show Next Tab", "CmdOrCtrl+Shift+]")?)
-        .item(&item("prev_tab", "Show Previous Tab", "CmdOrCtrl+Shift+[")?)
-        .separator();
-    for n in 1..=9 {
-        window = window.item(&item(&format!("tab_{n}"), &format!("Tab {n}"), &format!("CmdOrCtrl+{n}"))?);
-    }
-    let window = window
-        .separator()
-        .item(&item("prev_folder", "Previous Folder", "CmdOrCtrl+Up")?)
-        .item(&item("next_folder", "Next Folder", "CmdOrCtrl+Down")?)
-        .build()?;
+fn menu<'a>(app: &'a AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    type Sub<'a> = SubmenuBuilder<'a, tauri::Wry, AppHandle>;
+    let keys = os::keys();
+    let item = |id: &str| {
+        let (_, label, accel) = keys.iter().find(|k| k.0 == id).expect("every menu id is in os::KEYS");
+        MenuItemBuilder::with_id(id, label).accelerator(accel).build(app)
+    };
+    let add = |mut sub: Sub<'a>, ids: &[&str]| -> tauri::Result<Sub<'a>> {
+        for id in ids {
+            sub = if *id == "-" { sub.separator() } else { sub.item(&item(id)?) };
+        }
+        Ok(sub)
+    };
+    let app_menu = add(SubmenuBuilder::new(app, "Rume").about(None).separator(), &["settings"])?
+        .separator().services().separator().hide().hide_others().show_all().separator()
+        .item(&item("quit")?).build()?;
+    let shell = add(SubmenuBuilder::new(app, "Shell"), &["new_tab", "browse", "open_folder", "reveal", "hide_folder", "-", "close_tab", "-", "interrupt"])?.build()?;
+    let edit = add(SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste(),
+        &["select_all", "-", "find", "find_sel", "-", "keep", "clear"])?.build()?;
+    let view = add(SubmenuBuilder::new(app, "View"),
+        &["search", "suggest", "-", "toggle_nav", "toggle_aside", "-", "bigger", "smaller", "actual", "-", "top", "bottom", "page_up", "page_down", "-"])?.fullscreen().build()?;
+    let tabs: Vec<String> = (1..=9).map(|n| format!("tab_{n}")).collect();
+    let ids: Vec<&str> = ["next_tab", "prev_tab", "-"].into_iter().chain(tabs.iter().map(String::as_str)).chain(["-", "prev_folder", "next_folder"]).collect();
+    let window = add(SubmenuBuilder::new(app, "Window").minimize().separator(), &ids)?.build()?;
     MenuBuilder::new(app).item(&app_menu).item(&shell).item(&edit).item(&view).item(&window).build()
 }
 
@@ -1720,7 +1656,7 @@ async fn ask(query: String, snippets: Vec<Item>, harness: String) -> Result<(Str
 
 fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], prompts: &[String], doing: &str) -> String {
     let mut p = format!(
-        "Quick question from someone working in a Mac terminal. Answer it.\n\
+        "Quick question from someone working in a {machine} terminal. Answer it.\n\
          Question: {query}\n\n\
          How to answer: plain English, two to four short lines, the answer first. \
          No preamble, no recap, no headings, no lists. Use a technical word only when the answer cannot be said without it, \
@@ -1728,7 +1664,8 @@ fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], prompts: &[
          or look it up if you can. You can only answer: never run, change or create anything.\n\
          Formatting: wrap file names, paths and short code in `backticks`. Put a command they could run on its own in a \
          ``` block. Bold the one most important phrase with **double stars**. Nothing else.\n\n\
-         What they are doing right now, use it when it helps:\nFolder: {folder}\n"
+         What they are doing right now, use it when it helps:\nFolder: {folder}\n",
+        machine = os::MACHINE
     );
     if !doing.is_empty() {
         p += &format!("Running: {doing}\n");
@@ -1766,7 +1703,8 @@ async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Re
         .map(|(i, s)| format!("{}. [{}] {} (folder: {}) {}\n", i + 1, s.kind, s.title, name_of(&s.folder), s.sub))
         .collect();
     let prompt = format!(
-        "Someone is searching their own past work on this Mac.\nQuestion: {query}\n\nClosest matches from a local search:\n{list}\nAnswer in one or two plain sentences: which folder, and what was done there. If nothing fits, say so. No markdown."
+        "Someone is searching their own past work on this {machine}.\nQuestion: {query}\n\nClosest matches from a local search:\n{list}\nAnswer in one or two plain sentences: which folder, and what was done there. If nothing fits, say so. No markdown.",
+        machine = os::MACHINE
     );
     tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string())?
 }
@@ -1784,7 +1722,7 @@ async fn folder_sessions(folder: String) -> Vec<SavedSession> {
     tauri::async_runtime::spawn_blocking(move || {
         harness::saved_in(&home(), &folder, 12).into_iter()
             .filter(|s| !s.name.is_empty())
-            .map(|s| SavedSession { file: s.file.to_string_lossy().into_owned(), name: s.name, at: s.at })
+            .map(|s| SavedSession { file: s.file.slash(), name: s.name, at: s.at })
             .collect()
     })
     .await
@@ -1792,6 +1730,7 @@ async fn folder_sessions(folder: String) -> Vec<SavedSession> {
 }
 
 #[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: String, size: f64) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -1814,7 +1753,7 @@ fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: Str
 }
 
 fn agent_in(shell: u32) -> Option<(&'static harness::Harness, u32)> {
-    harness::under(&parse_ps(&stdout(&["ps", "-axww", "-o", "pid=,ppid=,etime=,command="])), shell)
+    harness::under(&os::procs(), shell)
 }
 
 fn shell_of(st: &App, id: &str) -> Option<u32> {
@@ -1861,8 +1800,7 @@ async fn carry_chat(st: State<'_, App>, id: String, to: String) -> Result<(Strin
     let typed: Vec<String> = st.events.lock().unwrap().iter().rev().filter_map(|e| e.cmd.clone()).take(500).collect();
     tauri::async_runtime::spawn_blocking(move || {
         let (agent, pid) = agent_in(shell).ok_or("no agent chat is running in this tab")?;
-        let cwd = stdout(&["lsof", "-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
-            .lines().find_map(|l| l.strip_prefix('n').map(str::to_string)).ok_or("couldn't see where this chat runs")?;
+        let cwd = os::cwd_of(&[pid]).remove(&pid).ok_or("couldn't see where this chat runs")?;
         let session = agent.carry(&home(), &cwd, &to)?;
         let recent: Vec<&str> = typed.iter().rev().map(String::as_str).collect();
         agent.resume_command(&recent, &session).map(|cmd| (session, cmd)).ok_or(format!("{} can't resume a chat", agent.bin))
@@ -1881,7 +1819,7 @@ async fn folder_tasks(st: State<'_, App>, folder: String) -> Result<Vec<Task>, S
         return Ok(Vec::new());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let procs = parse_ps(&stdout(&["ps", "-axww", "-o", "pid=,ppid=,etime=,command="]));
+        let procs = os::procs();
         let (mut pids, mut stack): (Vec<u32>, Vec<u32>) = (Vec::new(), shells.iter().map(|s| s.0).collect());
         while let Some(p) = stack.pop() {
             for c in procs.iter().filter(|c| c.ppid == p) {
@@ -1894,7 +1832,7 @@ async fn folder_tasks(st: State<'_, App>, folder: String) -> Result<Vec<Task>, S
         }
         let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
         let files = parse_lsof_files(&stdout(&["lsof", "-a", "-p", &list, "-d", "1", "-Fptn"]));
-        let ports = parse_lsof_ports(&stdout(&["lsof", "-a", "-p", &list, "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-Fpn"]));
+        let ports: HashMap<u32, Vec<u16>> = os::listening().into_iter().filter(|(p, _)| pids.contains(p)).collect();
         find_tasks(&procs, &shells, &files, &ports)
     })
     .await
@@ -1978,9 +1916,7 @@ fn peek_file(path: &str) -> String {
 
 #[tauri::command]
 fn open_file(path: String, reveal: bool) -> Result<(), String> {
-    let args: &[&str] = if reveal { &["-R", &path] } else { &[&path] };
-    let out = std::process::Command::new("/usr/bin/open").args(args).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    if reveal { tauri_plugin_opener::reveal_item_in_dir(&path) } else { tauri_plugin_opener::open_path(&path, None::<&str>) }.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1995,9 +1931,41 @@ fn read_log(path: String, from: u64) -> Result<(String, u64), String> {
     Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
 }
 
+fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+    let w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("Rume")
+        .inner_size(1320.0, 840.0)
+        .min_inner_size(900.0, 560.0)
+        .transparent(true)
+        .disable_drag_drop_handler();
+    #[cfg(target_os = "macos")]
+    let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
+        .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
+    #[cfg(windows)]
+    let w = w.decorations(false).browser_accelerator_keys(false).effects(EffectsBuilder::new().effect(Effect::Mica).state(EffectState::Active).build());
+    w.build().map(|_| ())
+}
+
+#[derive(Serialize)]
+struct Platform {
+    win: bool,
+    home: String,
+    machine: &'static str,
+    files: &'static str,
+    shell: String,
+    keys: HashMap<String, String>,
+}
+
+#[tauri::command]
+fn platform() -> Platform {
+    let keys = os::keys().into_iter().map(|(id, _, accel)| (id, accel)).collect();
+    Platform { win: os::WINDOWS, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -2008,13 +1976,15 @@ pub fn run() {
                     move_old_data(&parent.join("net.webmatrices.burrow"), &dir);
                 }
             }
+            main_window(app)?;
             Ok(())
-        })
-        .menu(menu)
+        });
+    let builder = if os::WINDOWS { builder } else { builder.menu(menu) };
+    builder
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, understand, is_action, follow_folders, quick_question, carry_chat, agents, agent_in_tab, agent_name, resume_for, look_up, teach,run_command, stop_run, history, history_opened, running_commands, ready_harness, git_ready, install_git, projects, themes, theme_css, set_theme, copy_theme, install_theme, tint, colors, quit_now, phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty_open, pty_write, pty_resize, pty_close, find, ask, folder_sessions, folder_tasks, read_log, open_file, peek, read_file, write_file, file_diff])
+        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, understand, is_action, follow_folders, quick_question, carry_chat, agents, agent_in_tab, agent_name, resume_for, look_up, teach,run_command, stop_run, history, history_opened, running_commands, ready_harness, git_ready, install_git, projects, themes, theme_css, set_theme, copy_theme, install_theme, tint, colors, quit_now, phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty_open, pty_write, pty_resize, pty_close, find, ask, folder_sessions, folder_tasks, read_log, open_file, peek, read_file, write_file, file_diff])
         .run(tauri::generate_context!())
         .expect("error while running Rume");
 }
@@ -2055,7 +2025,7 @@ mod tests {
         for n in ["a", "b", "c"] {
             std::fs::create_dir_all(d.join(n)).unwrap();
         }
-        let s = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let s = |n: &str| d.join(n).slash();
         let all = vec![s("a"), s("b"), s("c")];
         assert!(folder_moves(&all).is_empty());
         std::fs::rename(d.join("a"), d.join("a2")).unwrap();
@@ -2073,7 +2043,7 @@ mod tests {
         std::fs::create_dir_all(d.join("repo")).unwrap();
         std::fs::create_dir_all(d.join("plain")).unwrap();
         let repo = d.join("repo");
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap().status.success());
+        let git = |args: &[&str]| assert!(os::command("git").args(args).current_dir(&repo).output().unwrap().status.success());
         git(&["init", "-q"]);
         std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(repo.join("same.txt"), "same\n").unwrap();
@@ -2082,7 +2052,7 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "one\nthree\n").unwrap();
         std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
         std::fs::write(d.join("plain/b.txt"), "b\n").unwrap();
-        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        let s = |p: PathBuf| p.slash();
 
         let edit = diff_of(&s(repo.join("a.txt"))).unwrap();
         assert!(edit.contains("-two") && edit.contains("+three"), "{edit}");
@@ -2101,15 +2071,17 @@ mod tests {
         std::fs::write(d.join("repo/.git/HEAD"), "ref: refs/heads/feat/search\n").unwrap();
         std::fs::create_dir_all(d.join("detached/.git")).unwrap();
         std::fs::write(d.join("detached/.git/HEAD"), "3f2a9c1d00aa\n").unwrap();
-        std::fs::write(d.join("zshrc"), include_str!("../shell/zshrc")).unwrap();
-        let run = |dir: &str| {
-            let out = std::process::Command::new("/bin/zsh").args(["-f", "-c", &format!("HOME={0}; source {0}/zshrc; cd {0}/{dir}; _rume_branch", d.display())])
-                .env("PATH", "/nonexistent").output().unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        assert_eq!(run("repo/src/deep"), "feat/search");
-        assert_eq!(run("detached"), "3f2a9c1");
-        assert_eq!(run(""), "");
+        std::fs::write(d.join("rume.sh"), include_str!("../shell/rume.sh")).unwrap();
+        for sh in ["/bin/zsh", "/bin/bash"] {
+            let run = |dir: &str| {
+                let out = os::command(sh).args(["-c", &format!("HOME={0}; . {0}/rume.sh; cd {0}/{dir}; _rume_branch", d.display())])
+                    .env("PATH", "/nonexistent").output().unwrap();
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+            assert_eq!(run("repo/src/deep"), "feat/search", "{sh}");
+            assert_eq!(run("detached"), "3f2a9c1", "{sh}");
+            assert_eq!(run(""), "", "{sh}");
+        }
     }
 
     #[test]
@@ -2142,7 +2114,7 @@ mod tests {
     #[test]
     fn folder_context_shows_uncommitted_work_and_files() {
         let d = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| { std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap(); };
+        let git = |args: &[&str]| { os::command("git").args(args).current_dir(d.path()).output().unwrap(); };
         git(&["init", "-q", "-b", "main"]);
         std::fs::write(d.path().join("notes.txt"), "first line\n").unwrap();
         let ctx = folder_context(d.path());

@@ -1,0 +1,489 @@
+//! Every difference between macOS and Windows lives here. Pure helpers take `win` so both sides stay testable on either machine.
+
+use crate::core::Proc;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const WINDOWS: bool = cfg!(windows);
+pub const MACHINE: &str = machine(WINDOWS);
+pub const FILES: &str = if WINDOWS { "Explorer" } else { "Finder" };
+
+pub const fn machine(win: bool) -> &'static str {
+    if win { "PC" } else { "Mac" }
+}
+
+pub fn launch_hint(win: bool) -> &'static str {
+    if win { "Open apps, files and links with: powershell.exe -NoProfile -Command \"Start-Process '<target>'\"." } else { "Launch Mac apps with open -a." }
+}
+
+pub fn no_git(win: bool) -> String {
+    format!("git isn't on this {}", machine(win))
+}
+
+// Paths: Rume keeps every path with forward slashes, so one set of string rules serves both systems.
+
+pub fn slash_on(win: bool, s: &str) -> String {
+    if !win {
+        return s.to_string();
+    }
+    let s = s.replace('\\', "/");
+    let s = s.strip_prefix("//?/").unwrap_or(&s);
+    let b = s.as_bytes();
+    let drive = |c: u8, rest: &str| format!("{}:{rest}", (c as char).to_ascii_uppercase());
+    if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
+        let rest = &s[2..];
+        drive(b[1], if rest.is_empty() { "/" } else { rest })
+    } else if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
+        drive(b[0], &s[2..])
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn slash(s: &str) -> String {
+    slash_on(WINDOWS, s)
+}
+
+pub trait Slash {
+    fn slash(&self) -> String;
+}
+
+impl<P: AsRef<Path> + ?Sized> Slash for P {
+    fn slash(&self) -> String {
+        slash(&self.as_ref().to_string_lossy())
+    }
+}
+
+pub fn is_abs(s: &str) -> bool {
+    let b = s.as_bytes();
+    s.starts_with('/') || s.starts_with('\\') || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\'))
+}
+
+pub fn base(s: &str) -> &str {
+    s.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(s)
+}
+
+pub fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+// Programs.
+
+pub fn command(bin: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(bin);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    c
+}
+
+pub fn own_group(c: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(c, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(c, 0x0800_0200);
+    c
+}
+
+pub fn stop_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = if WINDOWS { command("taskkill").args(["/T", "/F", "/PID", &pid]).status() } else { command("kill").args(["-TERM", &format!("-{pid}")]).status() };
+}
+
+pub fn exe_names_on(win: bool, name: &str) -> Vec<String> {
+    if win { ["exe", "cmd", "bat"].iter().map(|e| format!("{name}.{e}")).collect() } else { vec![name.to_string()] }
+}
+
+pub fn exe_names(name: &str) -> Vec<String> {
+    exe_names_on(WINDOWS, name)
+}
+
+pub fn runnable(p: &Path) -> bool {
+    let Ok(m) = p.metadata() else { return false };
+    #[cfg(unix)]
+    return m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    m.is_file()
+}
+
+pub fn file_key(p: &Path) -> Option<file_id::FileId> {
+    file_id::get_file_id(p).ok()
+}
+
+// Shells.
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shell {
+    Zsh,
+    Bash,
+    Pwsh,
+    Other,
+}
+
+const ZSH_FILES: &[(&str, &str)] = &[
+    (".zshenv", include_str!("../shell/zshenv")),
+    (".zprofile", include_str!("../shell/zprofile")),
+    (".zshrc", include_str!("../shell/zshrc")),
+    ("rume.sh", include_str!("../shell/rume.sh")),
+];
+const BASH_FILES: &[(&str, &str)] = &[("bashrc", include_str!("../shell/bashrc")), ("rume.sh", include_str!("../shell/rume.sh"))];
+
+impl Shell {
+    pub fn label(path: &str) -> String {
+        let name = base(path).to_lowercase();
+        name.strip_suffix(".exe").unwrap_or(&name).to_string()
+    }
+
+    pub fn of(path: &str) -> Self {
+        match Self::label(path).as_str() {
+            "zsh" => Shell::Zsh,
+            "bash" => Shell::Bash,
+            "pwsh" | "powershell" => Shell::Pwsh,
+            _ => Shell::Other,
+        }
+    }
+
+    pub fn files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Shell::Zsh => ZSH_FILES,
+            Shell::Bash => BASH_FILES,
+            _ => &[],
+        }
+    }
+
+    pub fn args_on(self, win: bool, dir: Option<&Path>) -> Vec<String> {
+        match (self, dir) {
+            (Shell::Bash, Some(d)) => vec!["--rcfile".into(), d.join("bashrc").slash(), "-i".into()],
+            (Shell::Pwsh, _) => vec!["-NoLogo".into()],
+            (Shell::Other, _) if win => Vec::new(),
+            _ => vec!["-l".into()],
+        }
+    }
+
+    pub fn env_on(self, win: bool, dir: Option<&Path>) -> Vec<(&'static str, String)> {
+        let mut env = Vec::new();
+        if let (Shell::Zsh, Some(d)) = (self, dir) {
+            env.push(("ZDOTDIR", d.slash()));
+        }
+        if self == Shell::Bash && win {
+            env.extend([("CHERE_INVOKING", "1".to_string()), ("MSYSTEM", "MINGW64".to_string())]);
+        }
+        env
+    }
+
+    pub fn run_on(self, win: bool, cmd: &str) -> Vec<String> {
+        match self {
+            Shell::Pwsh => vec!["-NoProfile".into(), "-Command".into(), cmd.into()],
+            Shell::Other if win => vec!["/C".into(), cmd.into()],
+            _ => vec!["-lc".into(), cmd.into()],
+        }
+    }
+
+    pub fn args(self, dir: Option<&Path>) -> Vec<String> {
+        self.args_on(WINDOWS, dir)
+    }
+
+    pub fn env(self, dir: Option<&Path>) -> Vec<(&'static str, String)> {
+        self.env_on(WINDOWS, dir)
+    }
+
+    pub fn run(self, cmd: &str) -> Vec<String> {
+        self.run_on(WINDOWS, cmd)
+    }
+}
+
+fn env_path(var: &str, rest: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(|v| PathBuf::from(v).join(rest))
+}
+
+pub fn shell() -> String {
+    if let Some(s) = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()) {
+        return s;
+    }
+    if !WINDOWS {
+        return "/bin/zsh".into();
+    }
+    git_candidates().iter().filter_map(|g| Some(g.parent()?.parent()?.join("bin/bash.exe")))
+        .find(|p| p.is_file())
+        .map(|p| p.slash())
+        .unwrap_or_else(|| "powershell.exe".into())
+}
+
+// Where things are installed.
+
+pub fn system_bins() -> Vec<PathBuf> {
+    if WINDOWS {
+        [("APPDATA", "npm"), ("LOCALAPPDATA", "Microsoft/WinGet/Links"), ("ProgramFiles", "Git/cmd"), ("LOCALAPPDATA", "Programs/Git/cmd")]
+            .iter().filter_map(|(v, r)| env_path(v, r)).collect()
+    } else {
+        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from).to_vec()
+    }
+}
+
+pub fn git_candidates() -> Vec<PathBuf> {
+    if WINDOWS {
+        let installs = [("ProgramFiles", "Git/cmd/git.exe"), ("ProgramFiles(x86)", "Git/cmd/git.exe"), ("LOCALAPPDATA", "Programs/Git/cmd/git.exe")];
+        let path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("git.exe")).collect::<Vec<_>>();
+        installs.iter().filter_map(|(v, r)| env_path(v, r)).chain(path).collect()
+    } else {
+        ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
+            .map(PathBuf::from).to_vec()
+    }
+}
+
+pub fn apps() -> Vec<String> {
+    let (roots, ext, depth): (Vec<PathBuf>, &str, usize) = if WINDOWS {
+        (["APPDATA", "ProgramData"].iter().filter_map(|v| env_path(v, "Microsoft/Windows/Start Menu")).collect(), ".lnk", 2)
+    } else {
+        let home = dirs::home_dir().unwrap_or_default().join("Applications");
+        (["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].map(PathBuf::from).into_iter().chain([home]).collect(), ".app", 0)
+    };
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().map(|r| (r, 0)).collect();
+    while let Some((dir, n)) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            match name.strip_suffix(ext) {
+                Some(app) => out.push(app.to_string()),
+                None if n < depth && e.path().is_dir() => stack.push((e.path(), n + 1)),
+                None => {}
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+// Running processes, the same way on both systems.
+
+pub fn own_cmd(parts: &[String]) -> String {
+    let mut parts: Vec<String> = parts.iter().map(|p| slash(p)).collect();
+    if let Some(first) = parts.first_mut() {
+        if let Some(stem) = first.strip_suffix(".exe").or_else(|| first.strip_suffix(".EXE")) {
+            *first = stem.to_string();
+        }
+    }
+    parts.join(" ")
+}
+
+pub fn procs() -> Vec<Proc> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let Ok(mut sys) = System::new() else { return Vec::new() };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    sys.processes().values().filter_map(|p| {
+        let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };
+        Some(Proc { pid: p.pid().as_u32(), ppid: p.parent()?.as_u32(), secs: p.run_time(), cmd: own_cmd(&args) })
+    }).collect()
+}
+
+pub fn cwd_of(pids: &[u32]) -> HashMap<u32, String> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let Ok(mut sys) = System::new() else { return HashMap::new() };
+    let want: Vec<Pid> = pids.iter().map(|p| Pid::from_u32(*p)).collect();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&want), true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always));
+    sys.processes().values().filter_map(|p| Some((p.pid().as_u32(), p.cwd()?.slash()))).collect()
+}
+
+pub fn listening() -> HashMap<u32, Vec<u16>> {
+    let mut out: HashMap<u32, Vec<u16>> = HashMap::new();
+    for l in listeners::get_all().into_iter().flatten().filter(|l| l.protocol == listeners::Protocol::TCP && l.state == listeners::SocketState::Listen) {
+        out.entry(l.process.pid).or_default().push(l.socket.port());
+    }
+    for ports in out.values_mut() {
+        ports.sort();
+        ports.dedup();
+    }
+    out
+}
+
+// Desktop services.
+
+const MAC_COPY_IMAGE: &str = r#"use framework "AppKit"
+on run argv
+  set img to current application's NSImage's alloc()'s initWithContentsOfFile:(item 1 of argv)
+  if img is missing value then error "not an image"
+  set pb to current application's NSPasteboard's generalPasteboard()
+  pb's clearContents()
+  pb's writeObjects:{img}
+end run"#;
+
+pub fn copy_image_cmd(win: bool, path: &str) -> (String, Vec<String>) {
+    if win {
+        let script = format!("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile({}))", ps_quote(path));
+        ("powershell.exe".into(), vec!["-NoProfile".into(), "-STA".into(), "-Command".into(), script])
+    } else {
+        ("/usr/bin/osascript".into(), vec!["-e".into(), MAC_COPY_IMAGE.into(), path.into()])
+    }
+}
+
+pub fn copy_image(path: &str) -> Result<(), String> {
+    let (bin, args) = copy_image_cmd(WINDOWS, path);
+    let out = command(bin).args(args).output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+}
+
+pub fn install_git() -> Result<(), String> {
+    if WINDOWS {
+        command("cmd").args(["/C", "start", "", "winget", "install", "--id", "Git.Git", "-e", "--source", "winget"]).status().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    command("/usr/bin/xcode-select").arg("--install").status().map_err(|e| e.to_string())?;
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if command("pgrep").args(["-f", "Install Command Line Developer Tools"]).output().is_ok_and(|o| o.status.success()) {
+                let _ = command("open").arg("/System/Library/CoreServices/Install Command Line Developer Tools.app").status();
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+// Keys: one table drives the Mac menu, the Windows key handler and every shortcut label in the UI.
+
+pub const KEYS: &[(&str, &str, &str)] = &[
+    ("settings", "Settings…", "CmdOrCtrl+,"),
+    ("quit", "Quit Rume", "CmdOrCtrl+Q"),
+    ("new_tab", "New Tab", "CmdOrCtrl+T"),
+    ("browse", "Open Project…", "CmdOrCtrl+O"),
+    ("open_folder", "Open Folder…", "CmdOrCtrl+Shift+O"),
+    ("reveal", if WINDOWS { "Show Folder in Explorer" } else { "Show Folder in Finder" }, "CmdOrCtrl+Alt+R"),
+    ("hide_folder", "Remove Folder from Sidebar", "CmdOrCtrl+Alt+Backspace"),
+    ("close_tab", "Close Tab", "CmdOrCtrl+W"),
+    ("interrupt", "Send Interrupt", "CmdOrCtrl+."),
+    ("copy", "Copy", "CmdOrCtrl+C"),
+    ("paste", "Paste", "CmdOrCtrl+V"),
+    ("select_all", "Select All", "CmdOrCtrl+A"),
+    ("find", "Find…", "CmdOrCtrl+F"),
+    ("find_sel", "Use Selection for Find", "CmdOrCtrl+E"),
+    ("keep", "Keep Selection in Log", "CmdOrCtrl+L"),
+    ("clear", "Clear Scrollback", "CmdOrCtrl+Alt+K"),
+    ("search", "Search Everything…", "CmdOrCtrl+K"),
+    ("suggest", "Suggest Commands", "CmdOrCtrl+J"),
+    ("toggle_nav", "Show or Hide Folders", "CmdOrCtrl+B"),
+    ("toggle_aside", "Show or Hide Log", "CmdOrCtrl+Alt+B"),
+    ("bigger", "Bigger", "CmdOrCtrl+="),
+    ("smaller", "Smaller", "CmdOrCtrl+-"),
+    ("actual", "Actual Size", "CmdOrCtrl+0"),
+    ("top", "Scroll to Top", "CmdOrCtrl+Home"),
+    ("bottom", "Scroll to Bottom", "CmdOrCtrl+End"),
+    ("page_up", "Page Up", "CmdOrCtrl+PageUp"),
+    ("page_down", "Page Down", "CmdOrCtrl+PageDown"),
+    ("next_tab", "Show Next Tab", "CmdOrCtrl+Shift+]"),
+    ("prev_tab", "Show Previous Tab", "CmdOrCtrl+Shift+["),
+    ("prev_folder", "Previous Folder", "CmdOrCtrl+Up"),
+    ("next_folder", "Next Folder", "CmdOrCtrl+Down"),
+];
+
+// On Windows, Ctrl plus a letter belongs to the shell (Ctrl+C, Ctrl+W, Ctrl+L), so app shortcuts take Ctrl+Shift like Windows Terminal.
+pub fn accel_on(win: bool, accel: &str) -> String {
+    if !win {
+        return accel.to_string();
+    }
+    let parts: Vec<&str> = accel.split('+').collect();
+    let key = parts.last().copied().unwrap_or("");
+    let has = |m: &str| parts.contains(&m);
+    let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic() || "[]\\".contains(c));
+    let mut mods = vec!["Ctrl"];
+    if has("Shift") || has("Alt") || letter {
+        mods.push("Shift");
+    }
+    if has("Alt") || (has("Shift") && letter) {
+        mods.push("Alt");
+    }
+    format!("{}+{key}", mods.join("+"))
+}
+
+pub fn keys() -> Vec<(String, String, String)> {
+    let tabs = (1..=9).map(|n| (format!("tab_{n}"), format!("Tab {n}"), format!("CmdOrCtrl+{n}")));
+    KEYS.iter().map(|(i, l, a)| (i.to_string(), l.to_string(), a.to_string())).chain(tabs).map(|(i, l, a)| (i, l, accel_on(WINDOWS, &a))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_become_forward_slashed_with_a_capital_drive() {
+        assert_eq!(slash_on(true, r"c:\Users\me\proj"), "C:/Users/me/proj");
+        assert_eq!(slash_on(true, r"\\?\C:\Users\me"), "C:/Users/me");
+        assert_eq!(slash_on(true, "/c/Users/me/a.png"), "C:/Users/me/a.png");
+        assert_eq!(slash_on(true, "/d"), "D:/");
+        assert_eq!(slash_on(true, "/tmp/x"), "/tmp/x");
+        assert_eq!(slash_on(false, r"a\b"), r"a\b");
+    }
+
+    #[test]
+    fn absolute_and_base_read_both_separators() {
+        for p in ["/u/a", "C:/a", r"C:\a", r"\\server\share"] {
+            assert!(is_abs(p), "{p}");
+        }
+        assert!(!is_abs("a/b") && !is_abs("~/a") && !is_abs("C:"));
+        assert_eq!(base(r"C:\Users\me\proj\"), "proj");
+        assert_eq!(base("/u/me/proj"), "proj");
+    }
+
+    #[test]
+    fn windows_finds_exe_and_npm_shims_not_bare_scripts() {
+        assert_eq!(exe_names_on(true, "acme"), ["acme.exe", "acme.cmd", "acme.bat"]);
+        assert_eq!(exe_names_on(false, "acme"), ["acme"]);
+    }
+
+    #[test]
+    fn each_shell_starts_with_rume_files_and_runs_one_command() {
+        let d = Path::new("/data/shell");
+        assert_eq!(Shell::of(r"C:\Program Files\Git\bin\bash.exe"), Shell::Bash);
+        assert_eq!(Shell::of("/bin/zsh"), Shell::Zsh);
+        assert_eq!(Shell::of("pwsh.exe"), Shell::Pwsh);
+        assert_eq!(Shell::Bash.args_on(true, Some(d)), ["--rcfile", "/data/shell/bashrc", "-i"]);
+        assert_eq!(Shell::Bash.args_on(false, None), ["-l"]);
+        assert_eq!(Shell::Zsh.env_on(false, Some(d)), [("ZDOTDIR", "/data/shell".to_string())]);
+        assert!(Shell::Bash.env_on(true, None).contains(&("CHERE_INVOKING", "1".to_string())));
+        assert_eq!(Shell::Other.args_on(true, None), Vec::<String>::new());
+        assert_eq!(Shell::Bash.run_on(true, "ls"), ["-lc", "ls"]);
+        assert_eq!(Shell::Pwsh.run_on(true, "ls"), ["-NoProfile", "-Command", "ls"]);
+        assert_eq!(Shell::Other.run_on(true, "dir"), ["/C", "dir"]);
+    }
+
+    #[test]
+    fn commands_read_with_forward_slashes_and_no_exe() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        if WINDOWS {
+            assert_eq!(own_cmd(&s(&[r"C:\nodejs\node.exe", r"C:\Users\me\AppData\Roaming\npm\node_modules\acme\cli.js", "-c"])), "C:/nodejs/node C:/Users/me/AppData/Roaming/npm/node_modules/acme/cli.js -c");
+        }
+        assert_eq!(own_cmd(&s(&["node", "server.js"])), "node server.js");
+    }
+
+    #[test]
+    fn windows_shortcuts_leave_ctrl_letters_to_the_shell() {
+        assert_eq!(accel_on(true, "CmdOrCtrl+K"), "Ctrl+Shift+K");
+        assert_eq!(accel_on(true, "CmdOrCtrl+Shift+O"), "Ctrl+Shift+Alt+O");
+        assert_eq!(accel_on(true, "CmdOrCtrl+Alt+B"), "Ctrl+Shift+Alt+B");
+        assert_eq!(accel_on(true, "CmdOrCtrl+Shift+]"), "Ctrl+Shift+Alt+]");
+        assert_eq!(accel_on(true, "CmdOrCtrl+,"), "Ctrl+,");
+        assert_eq!(accel_on(true, "CmdOrCtrl+Up"), "Ctrl+Up");
+        assert_eq!(accel_on(true, "CmdOrCtrl+1"), "Ctrl+1");
+        assert_eq!(accel_on(false, "CmdOrCtrl+K"), "CmdOrCtrl+K");
+        let all: Vec<String> = KEYS.iter().map(|k| accel_on(true, k.2)).collect();
+        let unique: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(unique.len(), all.len(), "two shortcuts collide on Windows");
+    }
+
+    #[test]
+    fn windows_copies_images_with_powershell() {
+        let (bin, args) = copy_image_cmd(true, "C:/Users/o'neil/a.png");
+        assert_eq!(bin, "powershell.exe");
+        assert!(args.last().unwrap().ends_with("FromFile('C:/Users/o''neil/a.png'))"));
+    }
+
+    #[test]
+    fn running_processes_include_this_test() {
+        let me = std::process::id();
+        assert!(procs().iter().any(|p| p.pid == me));
+    }
+}

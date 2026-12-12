@@ -9,6 +9,7 @@
   import { wordAt } from '$lib/shape';  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
+  import { base, slash, tilde, within } from '$lib/os.svelte';
 
   export type TermApi = {
     write: (d: string) => void;
@@ -152,13 +153,11 @@
 
     let info = { status: '0', cwd: folder, branch: '', dirty: false };
     let inputAt: { y: number; x: number } | null = null;
-    const home = folder.match(/^\/Users\/[^/]+/)?.[0] ?? '';
-    const label = (cwd: string) =>
-      cwd === folder ? folder.split('/').pop() || folder : cwd.startsWith(folder + '/') ? `${folder.split('/').pop()}/${cwd.slice(folder.length + 1)}` : home && cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
+    const label = (cwd: string) => (cwd === folder ? base(folder) : within(cwd, folder) ? `${base(folder)}/${cwd.slice(folder.length + 1)}` : tilde(cwd));
     const span = (text: string, cls: string) => Object.assign(document.createElement('span'), { textContent: text, className: cls });
     term.parser.registerOscHandler(6973, (data) => {
       const [status, cwd, branch, dirty] = data.split(';');
-      info = { status, cwd: cwd || folder, branch: branch ?? '', dirty: dirty === 'dirty' };
+      info = { status, cwd: cwd ? slash(cwd) : folder, branch: branch ?? '', dirty: dirty === 'dirty' };
       return true;
     });
     const rows = new Map<IDecoration, IMarker>();

@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import hljs from 'highlight.js/lib/common';
   import { fileIcon } from '$lib/fileicons';
+  import { base, mod, os, within } from '$lib/os.svelte';
 
   import type { Snippet } from 'svelte';
 
@@ -63,16 +64,17 @@
   }
 
   function editKey(e: KeyboardEvent) {
-    if (e.metaKey && e.key === 's') { e.preventDefault(); save(); }
-    else if (e.key === 'Tab' && !e.metaKey) {
+    if (mod(e) && e.key === 's') { e.preventDefault(); save(); }
+    else if (e.key === 'Tab' && !mod(e)) {
       e.preventDefault();
       document.execCommand('insertText', false, /^\t/m.test(text ?? '') ? '\t' : '  ');
     }
   }
 
   const ALIAS: Record<string, string> = { svelte: 'xml', vue: 'xml', html: 'xml', jsonc: 'json', mjs: 'js', cjs: 'js' };
-  const rel = $derived(path.startsWith(folder + '/') ? path.slice(folder.length + 1) : path);
-  const ext = $derived((path.split('/').pop() ?? '').split('.').pop()?.toLowerCase() ?? '');
+  const rel = $derived(within(path, folder) ? path.slice(folder.length + 1) : path);
+  const ext = $derived(base(path).split('.').pop()?.toLowerCase() ?? '');
+  const saveKey = $derived(os.win ? 'Ctrl+S' : '⌘S');
   const escape = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
   const html = $derived.by(() => {
     if (!text) return '';
@@ -116,8 +118,8 @@
   <div class="head">
     <span class="clip" title={path}><span class="ficon">{@html fileIcon(path)}</span>{rel}</span>
     {#if failed}<span class="del small">couldn't save: {failed}</span>
-    {:else if stale}<span class="small">changed on disk. <button class="link" onclick={reload}>load it</button> or ⌘S keeps yours</span>
-    {:else if edited}<span class="dim small">edited · ⌘S saves</span>{/if}
+    {:else if stale}<span class="small">changed on disk. <button class="link" onclick={reload}>load it</button> or {saveKey} keeps yours</span>
+    {:else if edited}<span class="dim small">edited · {saveKey} saves</span>{/if}
     {#if tools}<span class="tools">{@render tools()}</span>{/if}
     <span class="views" role="tablist">
       <button role="tab" aria-selected={view === 'file'} class:on={view === 'file'} onclick={() => (view = 'file')}>file</button>

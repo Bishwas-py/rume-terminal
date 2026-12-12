@@ -1,3 +1,4 @@
+use crate::os::{machine, no_git, ps_quote};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -194,6 +195,7 @@ impl Matcher {
 
 #[derive(Default)]
 pub struct Here {
+    pub win: bool,
     pub folder: String,
     pub git: bool,
     pub repo: bool,
@@ -238,9 +240,50 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace(['"', '\\', '$', '`'], ""))
 }
 
-fn sh_arg(s: &str) -> String {
+pub fn sh_arg(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-+@:%=,".contains(c));
     if plain { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+}
+
+// Windows runs these from Git Bash too, so only the steps with no Git Bash equivalent go through PowerShell.
+fn ps(cmd: &str) -> String {
+    format!("powershell.exe -NoProfile -Command {}", sh_arg(cmd))
+}
+
+fn open(win: bool, target: &str) -> String {
+    if win { ps(&format!("Start-Process {}", ps_quote(target))) } else { format!("open {}", quoted(target)) }
+}
+
+fn open_app(win: bool, app: &str, arg: Option<&str>) -> String {
+    if !win {
+        return format!("open -a {}{}", quoted(app), arg.map(|a| format!(" {}", quoted(a))).unwrap_or_default());
+    }
+    let lnk = format!(
+        "(Get-ChildItem \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\",\"$env:ProgramData\\Microsoft\\Windows\\Start Menu\" -Recurse -Filter {} | Select-Object -First 1).FullName",
+        ps_quote(&format!("{app}.lnk"))
+    );
+    ps(&format!("Start-Process {lnk}{}", arg.map(|a| format!(" -ArgumentList {}", ps_quote(a))).unwrap_or_default()))
+}
+
+fn quit_app(win: bool, app: &str) -> String {
+    let app = app.replace(['"', '\\'], "");
+    if win {
+        ps(&format!("Get-Process | Where-Object {{ $_.Description -eq {0} -or $_.ProcessName -eq {0} }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}", ps_quote(&app)))
+    } else {
+        format!("osascript -e {}", sh_arg(&format!("quit app \"{app}\"")))
+    }
+}
+
+const PLAIN: &[(&str, &str, &str)] = &[
+    ("project.finder", "open .", "powershell.exe -NoProfile -Command 'Start-Process .'"),
+    ("sys.ip", "ipconfig getifaddr en0 || ipconfig getifaddr en1", "ipconfig.exe | grep IPv4"),
+    ("sys.battery", "pmset -g batt", "powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining,BatteryStatus'"),
+    ("sys.processes", "top -l 1 -o cpu -n 10 -stats pid,command,cpu,mem", "powershell.exe -NoProfile -Command 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 Id,ProcessName,CPU,WS'"),
+    ("sys.ports", "lsof -nP -iTCP -sTCP:LISTEN", "netstat -ano | grep LISTENING"),
+];
+
+fn plain(win: bool, id: &str) -> &'static str {
+    PLAIN.iter().find(|r| r.0 == id).map_or("", |r| if win { r.2 } else { r.1 })
 }
 
 fn ref_name(s: &str) -> bool {
@@ -325,7 +368,7 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
     let ts = tokens(text);
     if id.starts_with("git.") && id != "git.clone" {
         if !h.git {
-            return ask("git isn't on this Mac");
+            return ask(no_git(h.win));
         }
         if !h.repo && id != "git.init" {
             return ask("this folder isn't a git repo yet");
@@ -356,8 +399,8 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
         "git.discard" => risky("git reset --hard && git clean -fd"),
         "git.init" => run("git init"),
         "git.clone" => ask("paste the repo link along with it"),
-        "git.web" => web_of(&h.remote).map_or_else(|| ask("this repo has no remote yet"), |u| run(format!("open {}", quoted(&u)))),
-        "git.pr" => web_of(&h.remote).map_or_else(|| ask("this repo has no remote yet"), |u| run(format!("open {}", quoted(&format!("{u}/compare/{}?expand=1", h.branch))))),
+        "git.web" => web_of(&h.remote).map_or_else(|| ask("this repo has no remote yet"), |u| run(open(h.win, &u))),
+        "git.pr" => web_of(&h.remote).map_or_else(|| ask("this repo has no remote yet"), |u| run(open(h.win, &format!("{u}/compare/{}?expand=1", h.branch)))),
         "project.run" => tool("run", "run"),
         "project.build" => tool("build", "build"),
         "project.test" => tool("test", "test"),
@@ -365,45 +408,56 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
         "project.lint" => tool("lint", "check"),
         "project.editor" => {
             let named = EDITORS.iter().find(|(k, _)| ts.iter().any(|t| t == k)).map(|(_, a)| a.to_string());
-            named.or_else(|| EDITORS.iter().map(|(_, a)| a.to_string()).find(|a| h.apps.contains(a))).map_or_else(|| ask("no code editor found on this Mac"), |a| run(format!("open -a {} .", quoted(&a))))
+            named.or_else(|| EDITORS.iter().map(|(_, a)| a.to_string()).find(|a| h.apps.contains(a))).map_or_else(|| ask(format!("no code editor found on this {}", machine(h.win))), |a| run(open_app(h.win, &a, Some("."))))
         }
-        "project.finder" => run("open ."),
+        "project.finder" | "sys.ip" | "sys.battery" | "sys.processes" => run(plain(h.win, id)),
+        "project.path" => run("pwd | tr -d '\\n' | pbcopy && pwd"),
         "project.open" => project_named(&ts, &h.projects).map_or_else(|| ask("which project? none of yours matched"), Act::Open),
         "session.move" => project_named(&ts, &h.projects).map_or_else(|| ask("move it to which project? none of yours matched"), Act::Move),
-        "project.path" => run("pwd | tr -d '\\n' | pbcopy && pwd"),
         "project.size" => run("du -sh ."),
         "web.local" => {
             let browser = BROWSERS.iter().find(|(k, _)| ts.iter().any(|t| t == k)).map(|(_, a)| *a);
-            let open = |target: String| run(match browser { Some(b) => format!("open -a {} {target}", quoted(b)), None => format!("open {target}") });
+            let go = |target: String| run(match browser { Some(b) => open_app(h.win, b, Some(&target)), None => open(h.win, &target) });
             let served = ["localhost", "server", "port"].iter().any(|w| ts.iter().any(|t| t == w));
             let shown = h.seen.iter().rev().find(|l| is_local(l) && (!served || l.starts_with("http")));
             match (port_in(&ts), shown, h.ports.first()) {
-                (Some(p), _, _) => open(format!("http://localhost:{p}")),
-                (None, Some(l), _) => open(quoted(l)),
-                (None, None, Some(p)) => open(format!("http://localhost:{p}")),
+                (Some(p), _, _) => go(format!("http://localhost:{p}")),
+                (None, Some(l), _) => go(l.clone()),
+                (None, None, Some(p)) => go(format!("http://localhost:{p}")),
                 (None, None, None) => ask("nothing is serving from this folder yet, start it first"),
             }
         }
-        "web.url" => url_in(text).or_else(|| h.seen.last().cloned()).map_or_else(|| ask("which link?"), |u| run(format!("open {}", quoted(&u)))),
+        "web.url" => url_in(text).or_else(|| h.seen.last().cloned()).map_or_else(|| ask("which link?"), |u| run(open(h.win, &u))),
         "web.search" => {
             let lead = ["google", "search", "look", "up", "for", "the", "web", "online", "it"];
             let q: Vec<&str> = ts.iter().map(String::as_str).skip_while(|t| lead.contains(t)).collect();
-            if q.is_empty() { ask("search for what?") } else { run(format!("open \"https://www.google.com/search?q={}\"", encode(&q.join(" ")))) }
+            if q.is_empty() { ask("search for what?") } else { run(open(h.win, &format!("https://www.google.com/search?q={}", encode(&q.join(" "))))) }
         }
-        "sys.port_who" => run(port_in(&ts).map_or("lsof -nP -iTCP -sTCP:LISTEN".to_string(), |p| format!("lsof -nP -iTCP:{p} -sTCP:LISTEN"))),
-        "sys.port_kill" => port_in(&ts).map_or_else(|| ask("which port?"), |p| risky(format!("lsof -ti tcp:{p} -sTCP:LISTEN | xargs kill"))),
-        "sys.app_open" => app_in(&ts, &h.apps).map_or_else(|| ask(format!("no app called {} on this Mac", leftover(&ts).unwrap_or_default())), |a| run(format!("open -a {}", quoted(&a)))),
-        "sys.app_quit" => app_in(&ts, &h.apps).map_or_else(|| ask("which app?"), |a| risky(format!("osascript -e {}", sh_arg(&format!("quit app \"{}\"", a.replace(['"', '\\'], "")))))),
+        "sys.port_who" => run(match port_in(&ts) {
+            None => plain(h.win, "sys.ports").to_string(),
+            Some(p) if h.win => format!("netstat -ano | grep LISTENING | grep ':{p} '"),
+            Some(p) => format!("lsof -nP -iTCP:{p} -sTCP:LISTEN"),
+        }),
+        "sys.port_kill" => port_in(&ts).map_or_else(|| ask("which port?"), |p| risky(if h.win {
+            ps(&format!("Get-NetTCPConnection -State Listen -LocalPort {p} | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"))
+        } else {
+            format!("lsof -ti tcp:{p} -sTCP:LISTEN | xargs kill")
+        })),
+        "sys.app_open" => app_in(&ts, &h.apps).map_or_else(|| ask(format!("no app called {} on this {}", leftover(&ts).unwrap_or_default(), machine(h.win))), |a| run(open_app(h.win, &a, None))),
+        "sys.app_quit" => app_in(&ts, &h.apps).map_or_else(|| ask("which app?"), |a| risky(quit_app(h.win, &a))),
         "sys.disk" => run("df -h /"),
-        "sys.ip" => run("ipconfig getifaddr en0 || ipconfig getifaddr en1"),
-        "sys.battery" => run("pmset -g batt"),
-        "sys.processes" => run("top -l 1 -o cpu -n 10 -stats pid,command,cpu,mem"),
         "files.find" => leftover(&ts).map_or_else(|| ask("find what?"), |w| run(format!("find . -iname {} -not -path '*/node_modules/*' -not -path '*/.git/*' | head -50", quoted(&format!("*{w}*"))))),
         "files.mkdir" => name_after(&ts, &["called", "named"]).or_else(|| leftover(&ts)).map_or_else(|| ask("what should the folder be called?"), |n| run(format!("mkdir -p {}", quoted(&n)))),
         "files.zip" => {
             let name = h.folder.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("archive");
-            let zip = quoted(&format!("../{name}.zip"));
-            run(format!("zip -rq {zip} . -x 'node_modules/*' '.git/*' && open -R {zip}"))
+            let to = format!("../{name}.zip");
+            run(if h.win {
+                let z = ps_quote(&to);
+                ps(&format!("Compress-Archive -Path (Get-ChildItem -Force -Exclude node_modules,.git) -DestinationPath {z} -Force; explorer.exe \"/select,$((Resolve-Path {z}).Path)\""))
+            } else {
+                let zip = quoted(&to);
+                format!("zip -rq {zip} . -x 'node_modules/*' '.git/*' && open -R {zip}")
+            })
         }
         "files.list" => run("ls -la"),
         "files.recent" => run("find . -type f -mtime -2 -not -path '*/.git/*' -not -path '*/node_modules/*' | head -30"),
@@ -697,8 +751,8 @@ mod tests {
     #[test]
     fn local_url_opens_in_the_named_browser() {
         let h = Here { ports: vec![5173, 8080], ..Here::default() };
-        assert_eq!(cmd(resolve("web.local", "open my current local url in chrome", &h)), "open -a \"Google Chrome\" http://localhost:5173");
-        assert_eq!(cmd(resolve("web.local", "open localhost", &h)), "open http://localhost:5173");
+        assert_eq!(cmd(resolve("web.local", "open my current local url in chrome", &h)), "open -a \"Google Chrome\" \"http://localhost:5173\"");
+        assert_eq!(cmd(resolve("web.local", "open localhost", &h)), "open \"http://localhost:5173\"");
         assert!(matches!(resolve("web.local", "open localhost", &Here::default()), Act::Ask(_)));
     }
 
@@ -708,9 +762,25 @@ mod tests {
         let h = Here { ports: vec![8080], seen, ..Here::default() };
         assert_eq!(cmd(resolve("web.local", "open the page", &h)), "open \"file:///Users/me/work/out/a.html\"");
         assert_eq!(cmd(resolve("web.local", "open the dev server in safari", &h)), "open -a \"Safari\" \"http://localhost:3000/\"");
-        assert_eq!(cmd(resolve("web.local", "open localhost 8080", &h)), "open http://localhost:8080");
+        assert_eq!(cmd(resolve("web.local", "open localhost 8080", &h)), "open \"http://localhost:8080\"");
         assert_eq!(cmd(resolve("web.url", "open that link", &h)), "open \"file:///Users/me/work/out/a.html\"");
         assert_eq!(cmd(resolve("web.url", "open example.org", &h)), "open \"https://example.org\"");
+    }
+
+    #[test]
+    fn windows_runs_from_git_bash_and_reaches_for_powershell_only_when_needed() {
+        let h = Here { win: true, ports: vec![5173], apps: vec!["Google Chrome".into(), "Acme's App".into()], folder: "C:/Users/me/kit".into(), ..Here::default() };
+        assert_eq!(cmd(resolve("web.local", "open localhost", &h)), "powershell.exe -NoProfile -Command 'Start-Process '\\''http://localhost:5173'\\'''");
+        let chrome = cmd(resolve("web.local", "open my current local url in chrome", &h));
+        assert!(chrome.contains("-Filter '\\''Google Chrome.lnk'\\''") && chrome.contains("-ArgumentList '\\''http://localhost:5173'\\''"), "{chrome}");
+        assert!(cmd(resolve("sys.app_quit", "quit acme's app", &h)).contains("CloseMainWindow"));
+        assert_eq!(cmd(resolve("sys.port_who", "who uses port 8080", &h)), "netstat -ano | grep LISTENING | grep ':8080 '");
+        assert!(cmd(resolve("sys.port_kill", "kill port 5173", &h)).contains("Get-NetTCPConnection -State Listen -LocalPort 5173"));
+        assert!(cmd(resolve("files.zip", "zip this", &h)).contains("Compress-Archive"));
+        assert_eq!(resolve("git.push", "push", &Here { win: true, ..Here::default() }), Act::Ask("git isn't on this PC".into()));
+        assert_eq!(cmd(resolve("files.list", "list files", &h)), "ls -la");
+        let seen = Here { win: true, seen: vec!["http://localhost:3000/".into()], ..Here::default() };
+        assert_eq!(cmd(resolve("web.local", "open the page", &seen)), "powershell.exe -NoProfile -Command 'Start-Process '\\''http://localhost:3000/'\\'''");
     }
 
     #[test]

@@ -28,6 +28,9 @@ dirs = "7.0.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-notification = "2.8.1"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+listeners = "0.6.1"
+file-id = "0.2.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

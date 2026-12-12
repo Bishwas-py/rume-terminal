@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { digits } from '$lib/digits';
+  import { keyOf } from '$lib/os.svelte';
   import { textSize } from '$lib/zoom';
 
   export type Settings = { see_through: number; font_size: number; panel_size: number; fit_screen: boolean; screen_sizes: Record<string, { font_size: number; panel_size: number }>; font: string; suggest_on_open: boolean; prompt_row: boolean; ai: boolean; bg: string };
@@ -18,7 +19,7 @@
     onclose: () => void;
   } = $props();
 
-  const FONTS = ['SF Mono', 'Menlo', 'Monaco', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'IBM Plex Mono', 'Berkeley Mono'];
+  const FONTS = ['SF Mono', 'Menlo', 'Monaco', 'Cascadia Mono', 'Consolas', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'IBM Plex Mono', 'Berkeley Mono'];
   const ctx = document.createElement('canvas').getContext('2d')!;
   const width = (font: string) => ((ctx.font = `20px ${font}`), ctx.measureText('mmmiiil0O@').width);
   const installed = (f: string) => ['monospace', 'serif'].some((base) => width(`"${f}", ${base}`) !== width(base));
@@ -114,11 +115,11 @@
             <span class="dim">{found === undefined ? 'checking…' : found ? '' : 'none found, Rume works offline'}</span>
           {/if}
         </span>
-        <span class="dim key">{i < 9 ? `⌘${i + 1}` : ''}</span>
+        <span class="dim key">{i < 9 ? keyOf(`tab_${i + 1}`) : ''}</span>
       </div>
     {/each}
   </div>
-  <div class="foot dim">↑↓ move  ←→ change  ⏎ toggle  esc close   or ⌘K, then #settings in plain words</div>
+  <div class="foot dim">↑↓ move  ←→ change  ⏎ toggle  esc close   or {keyOf('search')}, then #settings in plain words</div>
 </div>
 
 <style>
