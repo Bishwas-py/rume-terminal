@@ -1370,7 +1370,7 @@ async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: S
         None => {
             let (f, b) = (folder.clone(), branch.clone());
             let out = tauri::async_runtime::spawn_blocking(move || {
-                in_shell(&format!("gh pr view {} --json number,url,state", intent::sh_arg(&b))).current_dir(&f).output()
+                in_shell(&format!("gh pr view {} --json number,url,state", os::sh_arg(&b))).current_dir(&f).output()
             })
             .await;
             let pr = out.ok().and_then(|o| o.ok()).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).filter(|v| v["state"] == "OPEN").and_then(|v| {
@@ -1730,26 +1730,8 @@ async fn folder_sessions(folder: String) -> Vec<SavedSession> {
 }
 
 #[tauri::command]
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: String, size: f64) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let view = window.ns_view().map_err(|e| e.to_string())? as usize;
-        window.run_on_main_thread(move || unsafe {
-            use objc2::{msg_send, runtime::AnyObject, AnyThread};
-            use objc2_app_kit::{NSFont, NSFontAttributeName};
-            use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSString};
-            let view = view as *mut AnyObject;
-            let bounds: NSRect = msg_send![view, bounds];
-            let flipped: bool = msg_send![view, isFlipped];
-            let at = NSPoint::new(x, if flipped { y } else { bounds.size.height - y });
-            let face = NSFont::fontWithName_size(&NSString::from_str(&font), size).or_else(|| NSFont::userFixedPitchFontOfSize(size));
-            let attrs = face.map(|f| NSDictionary::from_slices(&[NSFontAttributeName], &[&*f as &AnyObject]));
-            let text = NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(&word), attrs.as_deref());
-            let _: () = msg_send![view, showDefinitionForAttributedString: &*text, atPoint: at];
-        }).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    os::look_up(&window, word, x, y, font, size)
 }
 
 fn agent_in(shell: u32) -> Option<(&'static harness::Harness, u32)> {
@@ -1931,22 +1913,6 @@ fn read_log(path: String, from: u64) -> Result<(String, u64), String> {
     Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
 }
 
-fn main_window(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::window::{Effect, EffectState, EffectsBuilder};
-    let w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-        .title("Rume")
-        .inner_size(1320.0, 840.0)
-        .min_inner_size(900.0, 560.0)
-        .transparent(true)
-        .disable_drag_drop_handler();
-    #[cfg(target_os = "macos")]
-    let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
-        .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
-    #[cfg(windows)]
-    let w = w.decorations(false).browser_accelerator_keys(false).effects(EffectsBuilder::new().effect(Effect::Mica).state(EffectState::Active).build());
-    w.build().map(|_| ())
-}
-
 #[derive(Serialize)]
 struct Platform {
     win: bool,
@@ -1955,12 +1921,14 @@ struct Platform {
     files: &'static str,
     shell: String,
     keys: HashMap<String, String>,
+    controls: bool,
+    git_help: (&'static str, &'static str),
 }
 
 #[tauri::command]
 fn platform() -> Platform {
     let keys = os::keys().into_iter().map(|(id, _, accel)| (id, accel)).collect();
-    Platform { win: os::WINDOWS, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys }
+    Platform { win: os::WINDOWS, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys, controls: os::OWN_CONTROLS, git_help: os::GIT_HELP }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1976,10 +1944,10 @@ pub fn run() {
                     move_old_data(&parent.join("net.webmatrices.burrow"), &dir);
                 }
             }
-            main_window(app)?;
+            os::main_window(app)?;
             Ok(())
         });
-    let builder = if os::WINDOWS { builder } else { builder.menu(menu) };
+    let builder = if os::MENU_BAR { builder.menu(menu) } else { builder };
     builder
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());

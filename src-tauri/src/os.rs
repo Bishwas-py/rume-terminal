@@ -69,6 +69,83 @@ pub fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+pub fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace(['"', '\\', '$', '`'], ""))
+}
+
+pub fn sh_arg(s: &str) -> String {
+    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-+@:%=,".contains(c));
+    if plain { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+}
+
+// Action bar commands. Windows runs them from Git Bash too, so only steps with no Git Bash equivalent go through PowerShell.
+
+fn ps(cmd: &str) -> String {
+    format!("powershell.exe -NoProfile -Command {}", sh_arg(cmd))
+}
+
+pub fn open(win: bool, target: &str) -> String {
+    if win { ps(&format!("Start-Process {}", ps_quote(target))) } else { format!("open {}", quoted(target)) }
+}
+
+pub fn open_app(win: bool, app: &str, arg: Option<&str>) -> String {
+    if !win {
+        return format!("open -a {}{}", quoted(app), arg.map(|a| format!(" {}", quoted(a))).unwrap_or_default());
+    }
+    let lnk = format!(
+        "(Get-ChildItem \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\",\"$env:ProgramData\\Microsoft\\Windows\\Start Menu\" -Recurse -Filter {} | Select-Object -First 1).FullName",
+        ps_quote(&format!("{app}.lnk"))
+    );
+    ps(&format!("Start-Process {lnk}{}", arg.map(|a| format!(" -ArgumentList {}", ps_quote(a))).unwrap_or_default()))
+}
+
+pub fn quit_app(win: bool, app: &str) -> String {
+    let app = app.replace(['"', '\\'], "");
+    if win {
+        ps(&format!("Get-Process | Where-Object {{ $_.Description -eq {0} -or $_.ProcessName -eq {0} }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}", ps_quote(&app)))
+    } else {
+        format!("osascript -e {}", sh_arg(&format!("quit app \"{app}\"")))
+    }
+}
+
+const PLAIN: &[(&str, &str, &str)] = &[
+    ("project.finder", "open .", "powershell.exe -NoProfile -Command 'Start-Process .'"),
+    ("sys.ip", "ipconfig getifaddr en0 || ipconfig getifaddr en1", "ipconfig.exe | grep IPv4"),
+    ("sys.battery", "pmset -g batt", "powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining,BatteryStatus'"),
+    ("sys.processes", "top -l 1 -o cpu -n 10 -stats pid,command,cpu,mem", "powershell.exe -NoProfile -Command 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 Id,ProcessName,CPU,WS'"),
+    ("sys.ports", "lsof -nP -iTCP -sTCP:LISTEN", "netstat -ano | grep LISTENING"),
+];
+
+pub fn plain(win: bool, id: &str) -> &'static str {
+    PLAIN.iter().find(|r| r.0 == id).map_or("", |r| if win { r.2 } else { r.1 })
+}
+
+pub fn port_who(win: bool, port: Option<u16>) -> String {
+    match port {
+        None => plain(win, "sys.ports").to_string(),
+        Some(p) if win => format!("netstat -ano | grep LISTENING | grep ':{p} '"),
+        Some(p) => format!("lsof -nP -iTCP:{p} -sTCP:LISTEN"),
+    }
+}
+
+pub fn port_kill(win: bool, port: u16) -> String {
+    if win {
+        ps(&format!("Get-NetTCPConnection -State Listen -LocalPort {port} | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"))
+    } else {
+        format!("lsof -ti tcp:{port} -sTCP:LISTEN | xargs kill")
+    }
+}
+
+pub fn zip(win: bool, to: &str) -> String {
+    if win {
+        let z = ps_quote(to);
+        ps(&format!("Compress-Archive -Path (Get-ChildItem -Force -Exclude node_modules,.git) -DestinationPath {z} -Force; explorer.exe \"/select,$((Resolve-Path {z}).Path)\""))
+    } else {
+        let z = quoted(to);
+        format!("zip -rq {z} . -x 'node_modules/*' '.git/*' && open -R {z}")
+    }
+}
+
 // Programs.
 
 pub fn command(bin: impl AsRef<OsStr>) -> Command {
@@ -341,6 +418,54 @@ pub fn install_git() -> Result<(), String> {
             }
         }
     });
+    Ok(())
+}
+
+// Window.
+
+pub const MENU_BAR: bool = !WINDOWS;
+pub const OWN_CONTROLS: bool = WINDOWS;
+pub const GIT_HELP: (&str, &str) = if WINDOWS {
+    ("Git for Windows installs through winget", "Install Git")
+} else {
+    ("Apple's free developer tools add it", "Install developer tools")
+};
+
+pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+    let w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("Rume")
+        .inner_size(1320.0, 840.0)
+        .min_inner_size(900.0, 560.0)
+        .transparent(true)
+        .disable_drag_drop_handler();
+    #[cfg(target_os = "macos")]
+    let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
+        .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
+    #[cfg(windows)]
+    let w = w.decorations(false).browser_accelerator_keys(false).effects(EffectsBuilder::new().effect(Effect::Mica).state(EffectState::Active).build());
+    w.build().map(|_| ())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+pub fn look_up(window: &tauri::WebviewWindow, word: String, x: f64, y: f64, font: String, size: f64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let view = window.ns_view().map_err(|e| e.to_string())? as usize;
+        window.run_on_main_thread(move || unsafe {
+            use objc2::{msg_send, runtime::AnyObject, AnyThread};
+            use objc2_app_kit::{NSFont, NSFontAttributeName};
+            use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSString};
+            let view = view as *mut AnyObject;
+            let bounds: NSRect = msg_send![view, bounds];
+            let flipped: bool = msg_send![view, isFlipped];
+            let at = NSPoint::new(x, if flipped { y } else { bounds.size.height - y });
+            let face = NSFont::fontWithName_size(&NSString::from_str(&font), size).or_else(|| NSFont::userFixedPitchFontOfSize(size));
+            let attrs = face.map(|f| NSDictionary::from_slices(&[NSFontAttributeName], &[&*f as &AnyObject]));
+            let text = NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(&word), attrs.as_deref());
+            let _: () = msg_send![view, showDefinitionForAttributedString: &*text, atPoint: at];
+        }).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

@@ -1211,7 +1211,7 @@
 {/if}
 
 <div class="app">
-  <header data-tauri-drag-region class:win={os.win}>
+  <header data-tauri-drag-region class:selfdrawn={os.controls}>
     <div class="seg panels">
       <button class:on={showNav} aria-pressed={showNav} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
     </div>
@@ -1225,7 +1225,7 @@
     <div class="seg panels">
       <button class:on={showAside} aria-pressed={showAside} onclick={() => toggle('aside')} title={keyOf('toggle_aside')}>log</button>
     </div>
-    {#if os.win}
+    {#if os.controls}
       <div class="wins">
         <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize">─</button>
         <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label="Maximize">□</button>
@@ -1557,7 +1557,7 @@
   .app { height: 100vh; display: flex; flex-direction: column; }
   header > *, .status > * { zoom: var(--panel-zoom, 1); }
   header { height: calc(38px * var(--panel-zoom, 1)); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 84px; background: var(--side-g); border-bottom: 1px solid var(--line); }
-  header.win { padding: 0 0 0 10px; }
+  header.selfdrawn { padding: 0 0 0 10px; }
   .wins { display: flex; align-self: stretch; }
   .wins button { width: 46px; border: 0; border-radius: 0; background: none; color: var(--dim); cursor: pointer; }
   .wins button:hover { background: var(--line); color: var(--text); }

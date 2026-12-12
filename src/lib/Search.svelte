@@ -346,8 +346,8 @@
     <div class="answer"><div class="stack"><pre class="shellout">$ {planned}</pre><span class="dim small">{later ? 'Worked out while you were away. ' : ''}{planned.includes('git commit') ? 'Rume wrote this commit for you, so look it over. ' : !later || later.risky ? 'This one can delete or overwrite things. ' : ''}Perform? Enter runs it in {name(current) || '~'}, or change your words.</span></div></div>
   {:else if answer && scope === 'command' && answer.includes(`git isn't on this ${os.machine}`)}
     <div class="answer"><div class="stack">
-      <p>Git isn't on this {os.machine} yet. {os.win ? 'Git for Windows installs through winget' : "Apple's free developer tools add it"}, about a five minute install.</p>
-      <div><button class="do main" onclick={() => { invoke('install_git'); answer = 'The installer is open. Come back here when it finishes and say it again.'; }}>{os.win ? 'Install Git' : 'Install developer tools'}</button></div>
+      <p>Git isn't on this {os.machine} yet. {os.git_help[0]}, about a five minute install.</p>
+      <div><button class="do main" onclick={() => { invoke('install_git'); answer = 'The installer is open. Come back here when it finishes and say it again.'; }}>{os.git_help[1]}</button></div>
     </div></div>
   {:else if ran && scope === 'command'}
     <div class="answer"><Output {...ran} onfile={(p) => pick(fileItem(p))} /></div>

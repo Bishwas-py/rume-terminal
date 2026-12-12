@@ -3,7 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import hljs from 'highlight.js/lib/common';
   import { fileIcon } from '$lib/fileicons';
-  import { base, mod, os, within } from '$lib/os.svelte';
+  import { base, keyLabel, mod, within } from '$lib/os.svelte';
 
   import type { Snippet } from 'svelte';
 
@@ -74,7 +74,7 @@
   const ALIAS: Record<string, string> = { svelte: 'xml', vue: 'xml', html: 'xml', jsonc: 'json', mjs: 'js', cjs: 'js' };
   const rel = $derived(within(path, folder) ? path.slice(folder.length + 1) : path);
   const ext = $derived(base(path).split('.').pop()?.toLowerCase() ?? '');
-  const saveKey = $derived(os.win ? 'Ctrl+S' : '⌘S');
+  const saveKey = $derived(keyLabel('CmdOrCtrl+S'));
   const escape = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
   const html = $derived.by(() => {
     if (!text) return '';

@@ -8,6 +8,8 @@ test('mac labels use glyphs in the usual modifier order, windows keeps the words
   expect(keyLabel(false, 'CmdOrCtrl+-')).toBe('⌘-');
   expect(keyLabel(true, 'Ctrl+Shift+K')).toBe('Ctrl+Shift+K');
   expect(keyLabel(true, 'Ctrl+-')).toBe('Ctrl+-');
+  expect(keyLabel(true, 'CmdOrCtrl+S')).toBe('Ctrl+S');
+  expect(keyLabel(false, 'CmdOrCtrl+S')).toBe('⌘S');
   expect(keyLabel(false, '')).toBe('');
 });
 

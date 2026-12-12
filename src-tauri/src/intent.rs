@@ -1,4 +1,4 @@
-use crate::os::{machine, no_git, ps_quote};
+use crate::os::{machine, no_git, open, open_app, plain, port_kill, port_who, quit_app, quoted, sh_arg, zip};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -236,56 +236,6 @@ fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase().split_whitespace().map(|w| w.trim_matches(|c: char| ",;!?\"'()".contains(c)).trim_end_matches('.').to_string()).filter(|w| !w.is_empty()).collect()
 }
 
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace(['"', '\\', '$', '`'], ""))
-}
-
-pub fn sh_arg(s: &str) -> String {
-    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-+@:%=,".contains(c));
-    if plain { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
-}
-
-// Windows runs these from Git Bash too, so only the steps with no Git Bash equivalent go through PowerShell.
-fn ps(cmd: &str) -> String {
-    format!("powershell.exe -NoProfile -Command {}", sh_arg(cmd))
-}
-
-fn open(win: bool, target: &str) -> String {
-    if win { ps(&format!("Start-Process {}", ps_quote(target))) } else { format!("open {}", quoted(target)) }
-}
-
-fn open_app(win: bool, app: &str, arg: Option<&str>) -> String {
-    if !win {
-        return format!("open -a {}{}", quoted(app), arg.map(|a| format!(" {}", quoted(a))).unwrap_or_default());
-    }
-    let lnk = format!(
-        "(Get-ChildItem \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\",\"$env:ProgramData\\Microsoft\\Windows\\Start Menu\" -Recurse -Filter {} | Select-Object -First 1).FullName",
-        ps_quote(&format!("{app}.lnk"))
-    );
-    ps(&format!("Start-Process {lnk}{}", arg.map(|a| format!(" -ArgumentList {}", ps_quote(a))).unwrap_or_default()))
-}
-
-fn quit_app(win: bool, app: &str) -> String {
-    let app = app.replace(['"', '\\'], "");
-    if win {
-        ps(&format!("Get-Process | Where-Object {{ $_.Description -eq {0} -or $_.ProcessName -eq {0} }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}", ps_quote(&app)))
-    } else {
-        format!("osascript -e {}", sh_arg(&format!("quit app \"{app}\"")))
-    }
-}
-
-const PLAIN: &[(&str, &str, &str)] = &[
-    ("project.finder", "open .", "powershell.exe -NoProfile -Command 'Start-Process .'"),
-    ("sys.ip", "ipconfig getifaddr en0 || ipconfig getifaddr en1", "ipconfig.exe | grep IPv4"),
-    ("sys.battery", "pmset -g batt", "powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining,BatteryStatus'"),
-    ("sys.processes", "top -l 1 -o cpu -n 10 -stats pid,command,cpu,mem", "powershell.exe -NoProfile -Command 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 Id,ProcessName,CPU,WS'"),
-    ("sys.ports", "lsof -nP -iTCP -sTCP:LISTEN", "netstat -ano | grep LISTENING"),
-];
-
-fn plain(win: bool, id: &str) -> &'static str {
-    PLAIN.iter().find(|r| r.0 == id).map_or("", |r| if win { r.2 } else { r.1 })
-}
-
 fn ref_name(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
 }
@@ -433,16 +383,8 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
             let q: Vec<&str> = ts.iter().map(String::as_str).skip_while(|t| lead.contains(t)).collect();
             if q.is_empty() { ask("search for what?") } else { run(open(h.win, &format!("https://www.google.com/search?q={}", encode(&q.join(" "))))) }
         }
-        "sys.port_who" => run(match port_in(&ts) {
-            None => plain(h.win, "sys.ports").to_string(),
-            Some(p) if h.win => format!("netstat -ano | grep LISTENING | grep ':{p} '"),
-            Some(p) => format!("lsof -nP -iTCP:{p} -sTCP:LISTEN"),
-        }),
-        "sys.port_kill" => port_in(&ts).map_or_else(|| ask("which port?"), |p| risky(if h.win {
-            ps(&format!("Get-NetTCPConnection -State Listen -LocalPort {p} | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"))
-        } else {
-            format!("lsof -ti tcp:{p} -sTCP:LISTEN | xargs kill")
-        })),
+        "sys.port_who" => run(port_who(h.win, port_in(&ts))),
+        "sys.port_kill" => port_in(&ts).map_or_else(|| ask("which port?"), |p| risky(port_kill(h.win, p))),
         "sys.app_open" => app_in(&ts, &h.apps).map_or_else(|| ask(format!("no app called {} on this {}", leftover(&ts).unwrap_or_default(), machine(h.win))), |a| run(open_app(h.win, &a, None))),
         "sys.app_quit" => app_in(&ts, &h.apps).map_or_else(|| ask("which app?"), |a| risky(quit_app(h.win, &a))),
         "sys.disk" => run("df -h /"),
@@ -450,14 +392,7 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
         "files.mkdir" => name_after(&ts, &["called", "named"]).or_else(|| leftover(&ts)).map_or_else(|| ask("what should the folder be called?"), |n| run(format!("mkdir -p {}", quoted(&n)))),
         "files.zip" => {
             let name = h.folder.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("archive");
-            let to = format!("../{name}.zip");
-            run(if h.win {
-                let z = ps_quote(&to);
-                ps(&format!("Compress-Archive -Path (Get-ChildItem -Force -Exclude node_modules,.git) -DestinationPath {z} -Force; explorer.exe \"/select,$((Resolve-Path {z}).Path)\""))
-            } else {
-                let zip = quoted(&to);
-                format!("zip -rq {zip} . -x 'node_modules/*' '.git/*' && open -R {zip}")
-            })
+            run(zip(h.win, &format!("../{name}.zip")))
         }
         "files.list" => run("ls -la"),
         "files.recent" => run("find . -type f -mtime -2 -not -path '*/.git/*' -not -path '*/node_modules/*' | head -30"),

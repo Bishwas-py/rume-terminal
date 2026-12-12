@@ -9,7 +9,7 @@ const split = (accel: string) => accel.split(/\+(?!$)/);
 
 export function keyLabel(win: boolean, accel: string): string {
   const parts = split(accel);
-  if (win || !accel) return parts.join('+');
+  if (win || !accel) return parts.map((m) => (m === 'CmdOrCtrl' ? 'Ctrl' : m)).join('+');
   const key = parts.pop() ?? '';
   return [...MAC_ORDER.filter((m) => parts.includes(m)).map((m) => GLYPH[m]), GLYPH[key] ?? key].join('');
 }
