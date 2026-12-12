@@ -1,0 +1,4 @@
+_rume_zdotdir=$ZDOTDIR
+ZDOTDIR=$HOME
+[[ -f $HOME/.zshenv ]] && source $HOME/.zshenv
+ZDOTDIR=$_rume_zdotdir

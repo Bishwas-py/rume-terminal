@@ -1,0 +1,7 @@
+/* Focus: quiet low-contrast slate, so the work stands out and the chrome does not. */
+:root {
+  color-scheme: dark;
+  --bg: #16181d; --side: #16181d; --line: #22252c; --text: #c9ccd3; --dim: #6b717c;
+  --soft: #1d2027; --sel: #232731; --accent: #a3b1c9; --onaccent: #12151b; --ok: #8fbf9a; --shade: rgba(0, 0, 0, 0.6);
+  --term-sel: #2c3340;
+}

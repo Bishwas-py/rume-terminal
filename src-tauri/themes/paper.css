@@ -1,0 +1,11 @@
+/* Paper: warm light page, rust ink. */
+:root {
+  color-scheme: light;
+  --bg: #fbf8f1; --side: #f3eee3; --line: #e4ddcd; --text: #2b2620; --dim: #7a7064;
+  --soft: #ece6d8; --sel: #e4dccb; --accent: #b4532a; --onaccent: #ffffff; --ok: #4f7a3a; --shade: rgba(60, 40, 10, 0.14);
+  --term-sel: #efd9c6;
+  --ansi-black: #2b2620; --ansi-red: #b3392f; --ansi-green: #4f7a3a; --ansi-yellow: #9a6a12;
+  --ansi-blue: #2f5f9e; --ansi-magenta: #8a4a7a; --ansi-cyan: #1f6f74; --ansi-white: #d9d2c3;
+  --ansi-bright-black: #7a7064; --ansi-bright-red: #c4533f; --ansi-bright-green: #5e8f45; --ansi-bright-yellow: #a8781c;
+  --ansi-bright-blue: #3c70b5; --ansi-bright-magenta: #9c5a8c; --ansi-bright-cyan: #2a8287; --ansi-bright-white: #fbf8f1;
+}

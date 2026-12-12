@@ -1,0 +1,7 @@
+/* Night: deep dark for late work, mint accent. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1115; --side: #14171c; --line: #23272f; --text: #e6e8eb; --dim: #8b929c;
+  --soft: #1b1f26; --sel: #232833; --accent: #7cc4a4; --onaccent: #0b1a13; --ok: #9bd68f; --shade: rgba(0, 0, 0, 0.6);
+  --term-sel: #24413a;
+}

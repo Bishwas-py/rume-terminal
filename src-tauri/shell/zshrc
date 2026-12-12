@@ -1,0 +1,36 @@
+ZDOTDIR=$HOME
+HISTFILE=$HOME/.zsh_history
+[[ -f $HOME/.zshrc ]] && source $HOME/.zshrc
+
+_rume_branch() {
+  local d=$PWD g h
+  while [[ -n $d ]]; do
+    if [[ -f $d/.git/HEAD ]]; then g=$d/.git
+    elif [[ -f $d/.git ]]; then g=$(<$d/.git); g=${g#gitdir: }; [[ $g != /* ]] && g=$d/$g
+    fi
+    if [[ -n $g && -f $g/HEAD ]]; then
+      h=$(<$g/HEAD)
+      [[ $h == ref:* ]] && print -r -- ${h#ref: refs/heads/} || print -r -- ${h[1,7]}
+      return
+    fi
+    [[ $d == / ]] && return
+    d=${d:h}
+  done
+}
+
+[[ -n $RUME_GONE ]] && print -P "%F{8}${RUME_GONE/#$HOME/~} is gone, so this opened in the nearest folder that still exists.%f"
+unset RUME_GONE
+
+_rume_precmd() {
+  local s=$?
+  local b=$(_rume_branch)
+  local d=""
+  [[ -n $b && -n $RUME_GIT ]] && [[ -n $($RUME_GIT status --porcelain --untracked-files=no 2>/dev/null | head -1) ]] && d=dirty
+  printf '\e]6973;%s;%s;%s;%s\a' "$s" "$PWD" "$b" "$d"
+  PROMPT=$'%{\e]133;A\a%}\n%F{green}❯%f %{\e]133;B\a%}'
+  RPROMPT=''
+  return $s
+}
+precmd_functions=(_rume_precmd ${precmd_functions:#_rume_precmd})
+_rume_preexec() { printf '\e]133;C\a'; }
+preexec_functions=(${preexec_functions:#_rume_preexec} _rume_preexec)

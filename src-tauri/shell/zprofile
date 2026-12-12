@@ -1,0 +1,3 @@
+ZDOTDIR=$HOME
+[[ -f $HOME/.zprofile ]] && source $HOME/.zprofile
+ZDOTDIR=$_rume_zdotdir
