@@ -99,7 +99,8 @@
     term.loadAddon(keep);
     term.open(el);
     const saved = localStorage.getItem(screenKey(id));
-    if (saved) term.write(`${saved}\r\n`);
+    // what the tab showed last time, then a dim rule, so an old screen (say a chat that already ended) doesn't pass for a live one
+    if (saved) term.write(`${saved}\x1b[0m\r\n\x1b[2m── last time ──\x1b[0m\r\n`);
     let changed = false;
     term.onWriteParsed(() => (changed = true));
     const save = () => {
