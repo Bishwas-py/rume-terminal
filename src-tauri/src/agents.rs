@@ -132,7 +132,8 @@ pub(crate) fn name_tab(procs: &[core::Proc], shell: u32, folder: &str, ai: &str)
     Some(match (harness::under(procs, shell), harness::foreground(procs, shell)) {
         (Some((h, pid)), _) => agent_named(h, pid, procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.secs)),
         (None, Some(front)) => Named { name: run_label(&front.cmd, front.secs, ai, folder), ..Default::default() },
-        (None, None) => Named { name: core::run_name(&me.cmd), ..Default::default() },
+        // an idle shell is named for itself (bash), not its arguments (Rume's own startup file)
+        (None, None) => Named { name: Shell::label(core::prog(&me.cmd)), ..Default::default() },
     })
 }
 

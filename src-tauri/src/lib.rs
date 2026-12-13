@@ -98,6 +98,46 @@ fn alive(pid: u32) -> bool {
     std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success())
 }
 
+#[derive(Serialize)]
+struct HomeSession {
+    id: String,
+    title: String,
+    harness: String,
+    at: u64,
+    live: bool,
+}
+
+/// Agent sessions started right in the home folder, newest first. People who start every agent from ~
+/// work on many projects there, so each session is shown on its own, by its name.
+#[tauri::command]
+fn home_sessions(st: State<App>, limit: Option<usize>) -> Vec<HomeSession> {
+    let h = home();
+    let key = |p: &str| p.replace('/', "\\").trim_end_matches(['\\', '/']).to_lowercase();
+    let hk = key(&h.to_string_lossy());
+    let mut all: Vec<(String, core::Kept)> = kept_sessions(&st).into_iter().filter(|(_, k)| key(&k.folder) == hk).collect();
+    all.sort_by(|a, b| b.1.at.cmp(&a.1.at));
+    all.into_iter()
+        .filter_map(|(id, k)| {
+            let title = k.title.clone().or_else(|| k.first.clone())?;
+            let live = harness::named(&k.harness).and_then(|a| a.live_pid(&h, &id)).is_some_and(alive);
+            // as the agent wrote it (the same name a terminal's tab shows), one line
+            let title = title.lines().map(str::trim).find(|l| !l.is_empty())?.to_string();
+            Some(HomeSession { title, harness: k.harness, at: k.at, live, id })
+        })
+        .take(limit.unwrap_or(8))
+        .collect()
+}
+
+/// Ends a running agent session: stops its process and everything it started.
+#[tauri::command]
+fn end_session(st: State<App>, session: String) -> Result<(), String> {
+    let kept = kept_sessions(&st).remove(&session).ok_or("that session is gone")?;
+    let agent = harness::named(&kept.harness).ok_or("unknown agent")?;
+    let pid = agent.live_pid(&home(), &session).filter(|p| alive(*p)).ok_or("that session isn't running")?;
+    os::stop_tree(pid);
+    Ok(())
+}
+
 #[tauri::command]
 fn resume_for(st: State<App>, session: String) -> Result<(String, Option<u32>), String> {
     let h = home();
@@ -1324,6 +1364,14 @@ fn platform() -> Platform {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        // a second launch shows the open window: two copies would each save their own folder list over the other's
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1344,7 +1392,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![platform, home_sessions, end_session, load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {

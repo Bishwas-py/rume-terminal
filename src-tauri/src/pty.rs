@@ -4,6 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
 
 fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
+    // all of ~ would report every file any program writes anywhere under home; tabs there show their agent's files instead
+    if Path::new(folder) == home() {
+        return Ok(());
+    }
     let mut ws = st.watchers.lock().unwrap();
     if ws.contains_key(folder) {
         return Ok(());
@@ -72,6 +76,9 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut carry: Vec<u8> = Vec::new();
+        // ConPTY opens by asking where the cursor is (ESC[6n) and prints nothing until it hears back.
+        // The page may not be listening yet, so Rume answers that first question itself.
+        let mut asked = os::WINDOWS;
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
@@ -82,8 +89,21 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
                 Err(e) if e.error_len().is_none() => e.valid_up_to(),
                 Err(_) => carry.len(),
             };
-            let text = String::from_utf8_lossy(&carry[..upto]).into_owned();
+            let mut text = String::from_utf8_lossy(&carry[..upto]).into_owned();
             carry.drain(..upto);
+            if std::mem::take(&mut asked) {
+                if let Some(at) = text.find("\x1b[6n") {
+                    text.replace_range(at..at + 4, "");
+                    let st = app2.state::<App>();
+                    for _ in 0..200 {
+                        if let Some(s) = st.sessions.lock().unwrap().get_mut(&id2) {
+                            let _ = s.writer.write_all(b"\x1b[1;1R");
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                }
+            }
             let _ = app2.emit("pty", (&id2, text));
         }
         if !QUITTING.load(Ordering::Relaxed) {

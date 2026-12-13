@@ -153,6 +153,7 @@
   let dragFrom = $state('');
 
   const roots = $derived(folders.filter((f) => f.root));
+  const home = $derived(roots.find((r) => r.name === '~')?.path ?? os.home);
   const sorted = $derived(
     folders.filter((f) => f.pinned && !f.root && !f.transient).sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting') || b.at - a.at),
   );
@@ -419,6 +420,23 @@
   }
 
   let names = $state<Record<string, string>>({});
+  // agent sessions started right in ~, each its own project, by name
+  type HomeSession = { id: string; title: string; harness: string; at: number; live: boolean };
+  let homeSess = $state<HomeSession[]>([]);
+  const sessTab = $state<Record<string, string>>({});
+  // sessions hidden from the list, by id; hiding never touches the session itself
+  let hiddenSess = $state<Record<string, number>>((() => { try { return JSON.parse(localStorage.getItem('rume-hidden-sessions') ?? '{}'); } catch { return {}; } })());
+  const shownSess = $derived(homeSess.filter((s) => !(s.id in hiddenSess)).slice(0, 8));
+  function hideSession(s: HomeSession) {
+    hiddenSess[s.id] = s.at;
+    try { localStorage.setItem('rume-hidden-sessions', JSON.stringify(hiddenSess)); } catch {}
+  }
+  async function endSession(s: HomeSession) {
+    await invoke('end_session', { session: s.id }).catch(() => {});
+    hideSession(s);
+    setTimeout(loadHomeSessions, 800);
+  }
+  const loadHomeSessions = () => invoke<HomeSession[]>('home_sessions', { limit: 30 }).then((r) => (homeSess = r)).catch(() => {});
   const agentPid: Record<string, number> = {};
   async function readNames() {
     const ids = Object.values(tabs).flat().filter((id) => !logs[id] && !readers[id]);
@@ -486,8 +504,42 @@
     }
   }
 
+  // Windows draws native menus in its own light style, so Rume draws its menus itself there
+  type CtxItem = { label: string; keys?: string; disabled?: boolean; action: () => void } | 'sep';
+  let ctx = $state<{ x: number; y: number; items: CtxItem[] } | null>(null);
+  let ctxEl = $state<HTMLDivElement>();
+  function openCtx(e: MouseEvent, items: CtxItem[]) {
+    ctx = { x: e.clientX, y: e.clientY, items };
+    requestAnimationFrame(() => {
+      if (!ctx || !ctxEl) return;
+      const r = ctxEl.getBoundingClientRect();
+      ctx.x = Math.max(4, Math.min(ctx.x, innerWidth - r.width - 4));
+      ctx.y = Math.max(4, Math.min(ctx.y, innerHeight - r.height - 4));
+      ctxEl.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    });
+  }
+  function ctxKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.preventDefault(); ctx = null; return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...(ctxEl?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+  }
+
   async function folderMenu(e: MouseEvent, f: Folder) {
     e.preventDefault();
+    if (os.win) {
+      return openCtx(e, [
+        { label: 'open', action: () => select(f.path) },
+        { label: 'new tab here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
+        'sep',
+        { label: `show in ${os.files.toLowerCase()}`, keys: os.keys.reveal, action: () => revealItemInDir(f.path) },
+        { label: 'copy path', action: () => navigator.clipboard.writeText(f.path) },
+        'sep',
+        { label: 'remove from sidebar', keys: os.keys.hide_folder, disabled: f.name === '~', action: () => hideFolder(f.path) },
+      ]);
+    }
     const { Menu, PredefinedMenuItem } = await import('@tauri-apps/api/menu');
     const menu = await Menu.new({
       items: [
@@ -1026,6 +1078,20 @@
     startWith[to] = `${cmd}\r`;
     tabs[folder] = [...(tabs[folder] ?? []), to];
     active[folder] = to;
+    return to;
+  }
+
+  async function openHomeSession(s: HomeSession) {
+    const mine = sessTab[s.id];
+    if (mine && tabs[home]?.includes(mine)) return void (select(home), show(mine));
+    let found: [string, number | null];
+    try { found = await invoke<[string, number | null]>('resume_for', { session: s.id }); } catch { return; }
+    const [cmd, live] = found;
+    const open = live ? Object.keys(agentPid).find((t) => agentPid[t] === live) : undefined;
+    if (open) return void (sessTab[s.id] = open, show(open));
+    const to = await resumeIn(home, cmd);
+    sessTab[s.id] = to;
+    names[to] = s.title;
   }
 
   async function teachCommand(request: string, id: string) {
@@ -1219,29 +1285,20 @@
       followed = data.moved;
       log = data.log;
       harness = data.harness;
-      invoke<string | null>('ready_harness').then((h) => (found = h)).catch(() => (found = null));
-      offs.push(await listen<[string, string]>('said', ({ payload: [path, text] }) => {
-        const f = folders.find((x) => x.path === path);
-        if (f) f.said = text;
-      }));
-      if (!data.indexed) {
-        const off = await listen<{ label: string; detail: string }>('index-step', ({ payload }) => indexing?.push(payload));
-        await invoke('index').catch((e) => indexing?.push({ label: 'could not read history', detail: String(e) }));
-        await new Promise((r) => setTimeout(r, 700));
-        off();
-        folders = (await invoke<{ folders: Folder[] }>('load')).folders;
+      loadHomeSessions();
+      const homeTick = setInterval(loadHomeSessions, 30000);
+      offs.push(() => clearInterval(homeTick));
+      if (os.win) {
+        document.documentElement.classList.add('win');
+        // the webview's own right-click menu (back, refresh, print) is a browser's, not Rume's; text fields keep theirs
+        const noMenu = (e: MouseEvent) => {
+          const t = e.target as HTMLElement;
+          if (!t.closest('input, textarea') || t.closest('.xterm')) e.preventDefault();
+        };
+        window.addEventListener('contextmenu', noMenu);
+        offs.push(() => window.removeEventListener('contextmenu', noMenu));
       }
-      clearInterval(spinner);
-      indexing = null;
-      if (!(await restoreTabs()) && list[0]) select(list[0].path);
-      setTimeout(readNames, 1500);
-      restored = true;
-
-      offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
-      offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
-        if (on && waiting) { openNotice(waiting); waiting = null; }
-      }));
-      offs.push(await listen<string>('menu', ({ payload }) => menuAction(payload)));
+      // before any terminal opens, so none of a shell's first output is missed
       offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
         terms[id]?.write(data, () => {
           if (!picks[id]?.length) return;
@@ -1262,6 +1319,30 @@
         }
         if (s) s.out = Date.now();
       }));
+      invoke<string | null>('ready_harness').then((h) => (found = h)).catch(() => (found = null));
+      offs.push(await listen<[string, string]>('said', ({ payload: [path, text] }) => {
+        const f = folders.find((x) => x.path === path);
+        if (f) f.said = text;
+      }));
+      if (!data.indexed) {
+        const off = await listen<{ label: string; detail: string }>('index-step', ({ payload }) => indexing?.push(payload));
+        await invoke('index').catch((e) => indexing?.push({ label: 'could not read history', detail: String(e) }));
+        await new Promise((r) => setTimeout(r, 700));
+        off();
+        folders = (await invoke<{ folders: Folder[] }>('load')).folders;
+      }
+      clearInterval(spinner);
+      indexing = null;
+      if (!(await restoreTabs()) && list[0]) select(list[0].path);
+      setTimeout(readNames, 1500);
+      restored = true;
+
+      offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
+      offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
+        if (on) loadHomeSessions();
+        if (on && waiting) { openNotice(waiting); waiting = null; }
+      }));
+      offs.push(await listen<string>('menu', ({ payload }) => menuAction(payload)));
       offs.push(await listen<[string, string]>('command', ({ payload: [id, cmd] }) => {
         const folder = folderOf(id);
         (commands[folder] ??= []).unshift({ cmd, at: Date.now() });
@@ -1393,6 +1474,20 @@
           </div>
         {/each}
       </div>
+      {#if shownSess.length}
+        <div class="head homes"><h2>sessions in ~</h2></div>
+        <div class="folders homesess">
+          {#each shownSess as s (s.id)}
+            <button class="folder" class:sel={current === home && !!sessTab[s.id] && sessTab[s.id] === sid} class:live={s.live} title={s.title} onclick={() => openHomeSession(s)} oncontextmenu={(e) => { e.preventDefault(); openCtx(e, [{ label: 'open', action: () => openHomeSession(s) }, 'sep', ...(s.live ? [{ label: 'end session', action: () => endSession(s) }] : []), { label: 'hide from list', action: () => hideSession(s) }]); }}>
+              <span class="noicon dim">{@html svg('ai')}</span>
+              <span class="meta">
+                <span class="row"><b class="clip">{s.title}</b></span>
+                <span class="tiny clip">{s.harness} {s.live ? 'running' : ago(s.at)}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : `${keyOf('browse')} to add your projects`}</p>
     </nav>
     {/if}
@@ -1591,6 +1686,20 @@
   </div>
 {/if}
 
+{#if ctx}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="ctxback" onpointerdown={() => (ctx = null)} oncontextmenu={(e) => { e.preventDefault(); ctx = null; }}></div>
+  <div class="ctx" role="menu" tabindex="-1" bind:this={ctxEl} style:left="{ctx.x}px" style:top="{ctx.y}px" onkeydown={ctxKey}>
+    {#each ctx.items as it, i (i)}
+      {#if it === 'sep'}<hr />{:else}
+        <button role="menuitem" disabled={it.disabled} onclick={() => { ctx = null; it.action(); }}>
+          <span>{it.label}</span>{#if it.keys}<span class="dim">{it.keys}</span>{/if}
+        </button>
+      {/if}
+    {/each}
+  </div>
+{/if}
+
 {#if searching}
   <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
@@ -1663,6 +1772,14 @@
   .add { width: 20px; height: 20px; border-radius: var(--r); text-align: center; color: var(--dim); }
   .add:hover { background: var(--soft); color: var(--text); }
   .folders { overflow-y: auto; flex: 1; min-height: 0; }
+  .homes { margin-top: 10px; }
+  .ctxback { position: fixed; inset: 0; z-index: 90; }
+  .ctx { position: fixed; z-index: 91; min-width: 220px; padding: 4px; background: var(--side); border: 1px solid var(--line); border-radius: var(--r, 6px);
+    box-shadow: 0 8px 24px var(--shade); font: var(--ui-size, 12px)/1.4 var(--ui-font, var(--mono)); outline: none; }
+  .ctx button { width: 100%; display: flex; justify-content: space-between; gap: 24px; padding: 5px 10px; border-radius: 4px; text-align: left; color: var(--text); white-space: nowrap; }
+  .ctx button:hover:not(:disabled), .ctx button:focus-visible { background: var(--sel); outline: none; }
+  .ctx button:disabled { color: var(--dim); opacity: 0.6; }
+  .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
   .folder { width: 100%; display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border-radius: var(--r); border-left: 2px solid transparent; }
   .folder:hover { background: var(--soft); }
   .folder.sel { background: var(--sel); border-left-color: var(--accent); }
@@ -1695,7 +1812,7 @@
   .hint { margin: 8px 8px 0; line-height: 1.45; }
   main { flex: 1; min-width: min(calc(480px * var(--panel-zoom, 1)), 100%); display: flex; flex-direction: column; background: var(--term-g); }
   .tabs { display: flex; height: 26px; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .tabcell { display: flex; align-items: center; flex-shrink: 0; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
+  .tabcell { display: flex; align-items: center; flex: 0 1 auto; min-width: 9ch; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
   .tabcell.on { background: var(--soft); color: var(--text); box-shadow: inset 0 -1px 0 var(--term-bg), inset 0 2px 0 var(--accent); }
   .tabcell button:first-child { padding: 0 6px 0 12px; height: 100%; }
   .tabname { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

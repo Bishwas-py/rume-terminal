@@ -6,6 +6,7 @@
 <script lang="ts">
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { copyText } from '$lib/copy.svelte';
+  import { os } from '$lib/os.svelte';
   import { ago, bytes } from '$lib/format';
 
   let { list, folder, now, picked = $bindable('') }: { list: Asset[]; folder: string; now: number; picked?: string } = $props();
@@ -26,7 +27,7 @@
         ondragstart={(e) => { e.dataTransfer?.setData(ASSET, a.path); e.dataTransfer?.setData('text/plain', a.path); }}
         onclick={() => { picked = a.path; copied = false; failed = ''; }} ondblclick={() => open(a.path)} aria-label={a.name}>
         <span class="pic">
-          {#if a.kind === 'image'}<img src={src(a)} alt="" loading="lazy" />
+          {#if a.kind === 'image'}<img src={src(a)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).closest('.thumb') as HTMLElement)?.remove()} />
           {:else if a.kind === 'video'}<video src={src(a)} muted preload="metadata"></video>
           {:else}<span class="dim">.{a.name.split('.').pop() ?? ''}</span>{/if}
         </span>
@@ -42,7 +43,7 @@
       <span class="dim label">where</span><span class="clip">{sel.path.replace(folder + '/', '')}</span>
       <div class="actions">
         <button class="do main" onclick={() => open(sel.path)}>open</button>
-        <button class="do" onclick={() => open(sel.path, true)}>finder</button>
+        <button class="do" onclick={() => open(sel.path, true)}>{os.files.toLowerCase()}</button>
         <button class="do" onclick={() => { copyText(sel.path); copied = true; }}>{copied ? 'copied' : 'copy path'}</button>
       </div>
       {#if failed}<span class="failed tiny">{failed}</span>{/if}
