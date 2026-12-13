@@ -20,6 +20,7 @@
   import { copyText } from '$lib/copy.svelte';
   import { ago as agoAt } from '$lib/format';
   import { dropAt, keepOrder, moved, shiftOf } from '$lib/tabs';
+  import { selectAllIn } from '$lib/editor';
   import Files, { type Asset } from '$lib/Files.svelte';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
@@ -1089,7 +1090,7 @@
     browse: () => openSearch('project'),
     open_folder: addFolder,
     interrupt: () => invoke('pty_write', { id: sid, data: '\x03' }),
-    select_all: () => (document.activeElement?.closest('.term') ? terms[sid]?.selectAll() : document.execCommand('selectAll')),
+    select_all: () => (document.activeElement?.closest('.term') ? terms[sid]?.selectAll() : selectAllIn(document.activeElement) || document.execCommand('selectAll')),
     find: () => (finding = true),
     find_sel: () => { const s = terms[sid]?.selection(); if (s) { findQ = s; finding = true; } },
     keep: keepSelection,
