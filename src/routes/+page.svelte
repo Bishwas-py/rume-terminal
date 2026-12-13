@@ -420,23 +420,6 @@
   }
 
   let names = $state<Record<string, string>>({});
-  // agent sessions started right in ~, each its own project, by name
-  type HomeSession = { id: string; title: string; harness: string; at: number; live: boolean };
-  let homeSess = $state<HomeSession[]>([]);
-  const sessTab = $state<Record<string, string>>({});
-  // sessions hidden from the list, by id; hiding never touches the session itself
-  let hiddenSess = $state<Record<string, number>>((() => { try { return JSON.parse(localStorage.getItem('rume-hidden-sessions') ?? '{}'); } catch { return {}; } })());
-  const shownSess = $derived(homeSess.filter((s) => !(s.id in hiddenSess)).slice(0, 8));
-  function hideSession(s: HomeSession) {
-    hiddenSess[s.id] = s.at;
-    try { localStorage.setItem('rume-hidden-sessions', JSON.stringify(hiddenSess)); } catch {}
-  }
-  async function endSession(s: HomeSession) {
-    await invoke('end_session', { session: s.id }).catch(() => {});
-    hideSession(s);
-    setTimeout(loadHomeSessions, 800);
-  }
-  const loadHomeSessions = () => invoke<HomeSession[]>('home_sessions', { limit: 30 }).then((r) => (homeSess = r)).catch(() => {});
   const agentPid: Record<string, number> = {};
   async function readNames() {
     const ids = Object.values(tabs).flat().filter((id) => !logs[id] && !readers[id]);
@@ -1081,19 +1064,6 @@
     return to;
   }
 
-  async function openHomeSession(s: HomeSession) {
-    const mine = sessTab[s.id];
-    if (mine && tabs[home]?.includes(mine)) return void (select(home), show(mine));
-    let found: [string, number | null];
-    try { found = await invoke<[string, number | null]>('resume_for', { session: s.id }); } catch { return; }
-    const [cmd, live] = found;
-    const open = live ? Object.keys(agentPid).find((t) => agentPid[t] === live) : undefined;
-    if (open) return void (sessTab[s.id] = open, show(open));
-    const to = await resumeIn(home, cmd);
-    sessTab[s.id] = to;
-    names[to] = s.title;
-  }
-
   async function teachCommand(request: string, id: string) {
     return doAct(await invoke<Act>('teach', { request, id, folder: current ?? '', projects: projects.map((p) => p.folder), seen: onScreen() }));
   }
@@ -1285,9 +1255,6 @@
       followed = data.moved;
       log = data.log;
       harness = data.harness;
-      loadHomeSessions();
-      const homeTick = setInterval(loadHomeSessions, 30000);
-      offs.push(() => clearInterval(homeTick));
       if (os.win) {
         document.documentElement.classList.add('win');
         // the webview's own right-click menu (back, refresh, print) is a browser's, not Rume's; text fields keep theirs
@@ -1339,7 +1306,6 @@
 
       offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
       offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
-        if (on) loadHomeSessions();
         if (on && waiting) { openNotice(waiting); waiting = null; }
       }));
       offs.push(await listen<string>('menu', ({ payload }) => menuAction(payload)));
@@ -1474,20 +1440,6 @@
           </div>
         {/each}
       </div>
-      {#if shownSess.length}
-        <div class="head homes"><h2>sessions in ~</h2></div>
-        <div class="folders homesess">
-          {#each shownSess as s (s.id)}
-            <button class="folder" class:sel={current === home && !!sessTab[s.id] && sessTab[s.id] === sid} class:live={s.live} title={s.title} onclick={() => openHomeSession(s)} oncontextmenu={(e) => { e.preventDefault(); openCtx(e, [{ label: 'open', action: () => openHomeSession(s) }, 'sep', ...(s.live ? [{ label: 'end session', action: () => endSession(s) }] : []), { label: 'hide from list', action: () => hideSession(s) }]); }}>
-              <span class="noicon dim">{@html svg('ai')}</span>
-              <span class="meta">
-                <span class="row"><b class="clip">{s.title}</b></span>
-                <span class="tiny clip">{s.harness} {s.live ? 'running' : ago(s.at)}</span>
-              </span>
-            </button>
-          {/each}
-        </div>
-      {/if}
       <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : `${keyOf('browse')} to add your projects`}</p>
     </nav>
     {/if}
@@ -1772,7 +1724,6 @@
   .add { width: 20px; height: 20px; border-radius: var(--r); text-align: center; color: var(--dim); }
   .add:hover { background: var(--soft); color: var(--text); }
   .folders { overflow-y: auto; flex: 1; min-height: 0; }
-  .homes { margin-top: 10px; }
   .ctxback { position: fixed; inset: 0; z-index: 90; }
   .ctx { position: fixed; z-index: 91; min-width: 220px; padding: 4px; background: var(--side); border: 1px solid var(--line); border-radius: var(--r, 6px);
     box-shadow: 0 8px 24px var(--shade); font: var(--ui-size, 12px)/1.4 var(--ui-font, var(--mono)); outline: none; }
