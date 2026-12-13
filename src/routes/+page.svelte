@@ -894,7 +894,8 @@
   function paint() {
     const root = document.documentElement.style;
     const ui = (settings.panel_size || 100) / 100;
-    root.setProperty('--alpha', String(1 - settings.see_through / 100));
+    // Linux windows are solid (no blur to see through), so see_through has nothing to show there
+    root.setProperty('--alpha', String(os.pc && !os.win ? 1 : 1 - settings.see_through / 100));
     root.setProperty('--term-font-size', `${+((settings.font_size || themeText()) * ease).toFixed(2)}px`);
     root.setProperty('--panel-zoom', String(ui * ease));
     if (settings.font) root.setProperty('--term-font', `"${settings.font}", var(--mono)`);
@@ -1286,6 +1287,7 @@
       harness = data.harness;
       if (os.pc) {
         document.documentElement.classList.add('win');
+        if (!os.win) document.documentElement.classList.add('linux');
         // the webview's own right-click menu (back, refresh, print) is a browser's, not Rume's; text fields keep theirs
         const noMenu = (e: MouseEvent) => {
           const t = e.target as HTMLElement;

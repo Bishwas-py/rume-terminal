@@ -479,7 +479,9 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
         .title("Rume")
         .inner_size(1320.0, 840.0)
         .min_inner_size(900.0, 560.0)
-        .transparent(true)
+        // Linux has no blur behind windows, and WebKitGTK on Wayland repaints a transparent window only where it changes,
+        // so most of Rume never shows. Linux gets a solid window.
+        .transparent(!LINUX)
         .disable_drag_drop_handler();
     #[cfg(target_os = "macos")]
     let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
