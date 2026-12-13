@@ -61,6 +61,9 @@ pub fn session_name(jsonl: &str) -> String {
 
 pub fn live_session_name(json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(json).ok()?;
+    if v["nameSource"] == "derived" {
+        return None;
+    }
     Some(one_line(v["name"].as_str()?)).filter(|n| !n.is_empty())
 }
 
@@ -195,6 +198,7 @@ mod tests {
     fn a_running_sessions_name_comes_from_its_live_file() {
         assert_eq!(live_session_name(r#"{"pid":1,"name":"rumeproject","nameSource":"user"}"#).as_deref(), Some("rumeproject"));
         assert_eq!(live_session_name(r#"{"pid":1,"name":"  Rume project Windows migration ","nameSource":"auto"}"#).as_deref(), Some("Rume project Windows migration"));
+        assert_eq!(live_session_name(r#"{"pid":1,"name":"rume-terminal-27","nameSource":"derived"}"#), None);
         assert_eq!(live_session_name(r#"{"pid":1,"name":""}"#), None);
         assert_eq!(live_session_name(r#"{"pid":1}"#), None);
         assert_eq!(live_session_name("not json"), None);

@@ -1,5 +1,6 @@
 <script module lang="ts">
   export type Asset = { folder: string; path: string; name: string; kind: string; size: number; at: number; by: string };
+  export const ASSET = 'text/x-rume-asset';
 </script>
 
 <script lang="ts">
@@ -9,8 +10,10 @@
 
   let { list, folder, now, picked = $bindable('') }: { list: Asset[]; folder: string; now: number; picked?: string } = $props();
   let copied = $state(false);
+  let failed = $state('');
   const sel = $derived(list.find((a) => a.path === picked) ?? list[0]);
-  const open = (path: string, reveal = false) => invoke('open_file', { path, reveal });
+  const open = (path: string, reveal = false) =>
+    invoke('open_file', { path, reveal }).then(() => (failed = ''), (e) => (failed = String(e) || "couldn't open it"));
   const src = (a: Asset) => `${convertFileSrc(a.path)}?v=${a.at}`;
 </script>
 
@@ -19,7 +22,9 @@
 {:else}
   <div class="grid">
     {#each list as a (a.path)}
-      <button class="thumb" class:picked={sel?.path === a.path} onclick={() => { picked = a.path; copied = false; }} ondblclick={() => open(a.path)} aria-label={a.name}>
+      <button class="thumb" class:picked={sel?.path === a.path} draggable="true"
+        ondragstart={(e) => { e.dataTransfer?.setData(ASSET, a.path); e.dataTransfer?.setData('text/plain', a.path); }}
+        onclick={() => { picked = a.path; copied = false; failed = ''; }} ondblclick={() => open(a.path)} aria-label={a.name}>
         <span class="pic">
           {#if a.kind === 'image'}<img src={src(a)} alt="" loading="lazy" />
           {:else if a.kind === 'video'}<video src={src(a)} muted preload="metadata"></video>
@@ -40,6 +45,7 @@
         <button class="do" onclick={() => open(sel.path, true)}>finder</button>
         <button class="do" onclick={() => { copyText(sel.path); copied = true; }}>{copied ? 'copied' : 'copy path'}</button>
       </div>
+      {#if failed}<span class="failed tiny">{failed}</span>{/if}
     </div>
   {/if}
 {/if}
@@ -47,6 +53,7 @@
 <style>
   .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
   .tiny { font-size: 11px; }
+  .failed { color: #e06c75; }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .thumb { display: flex; flex-direction: column; gap: 4px; }
   .pic { aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }

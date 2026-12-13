@@ -18,10 +18,10 @@
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
   import { copyText } from '$lib/copy.svelte';
-  import { ago as agoAt } from '$lib/format';
-  import { dropAt, keepOrder, moved, shiftOf } from '$lib/tabs';
+  import { ago as agoAt, shellPath } from '$lib/format';
+  import { dropAt, insertAfter, keepOrder, moved, shiftOf } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
-  import Files, { type Asset } from '$lib/Files.svelte';
+  import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
   type Entry = { text: string; folder: string; at: number; image?: string; images?: string[] };
@@ -53,7 +53,7 @@
   let screenH = $state(0);
   let selPath = $state('');
   let tab = $state<'files' | 'task'>('files');
-  type Task = { pid: number; cmd: string; secs: number; ports: number[]; log: string | null; tab: string; by: string };
+  type Task = { pid: number; cmd: string; name: string; secs: number; ports: number[]; log: string | null; tab: string; by: string };
   let tasks = $state<{ folder: string; list: Task[] }>({ folder: '', list: [] });
   let logs = $state<Record<string, { path: string; title: string }>>({});
   let readers = $state<Record<string, string>>({});
@@ -239,12 +239,12 @@
   function pollTasks() {
     const folder = current;
     if (!folder || !showAside) return;
-    invoke<Task[]>('folder_tasks', { folder }).then((list) => { if (folder === current) tasks = { folder, list }; }).catch(() => {});
+    invoke<Task[]>('folder_tasks', { folder, ai: agent ?? '' }).then((list) => { if (folder === current) tasks = { folder, list }; }).catch(() => {});
   }
 
   function expand(t: Task) {
     if (!t.log) return show(t.tab);
-    logTab(`log${t.pid}`, t.log, t.cmd);
+    logTab(`log${t.pid}`, t.log, t.name);
   }
 
   function sideTab(folder: string, key: string, title: string) {
@@ -419,36 +419,21 @@
   }
 
   let names = $state<Record<string, string>>({});
-  let agents: string[] = [];
-  const agentPid: Record<string, { pid: number; agent: string }> = {};
-  const naming: Record<string, ReturnType<typeof setInterval>> = {};
-  const readName = async (id: string) => {
-    const known = agentPid[id];
-    const r = await invoke<{ pid: number | null; agent: string | null; name: string | null; session: string | null }>('agent_name', { id, pid: known?.pid ?? null, agent: known?.agent ?? null })
-      .catch(() => ({ pid: null, agent: null, name: null, session: null }));
-    if (r.pid && r.agent) agentPid[id] = { pid: r.pid, agent: r.agent };
-    else delete agentPid[id];
-    if (r.session) chats[id] = r.session;
-    else if (!r.pid) delete chats[id];
-    if (r.name) names[id] = r.name;
-    return r;
-  };
-  function nameAgent(id: string, on: boolean) {
-    clearInterval(naming[id]);
-    delete names[id];
-    delete agentPid[id];
-    delete chats[id];
-    if (!on) return;
-    let tries = 0;
-    naming[id] = setInterval(async () => {
-      const { pid, name } = await readName(id);
-      tries++;
-      if (name || (!pid && tries > 15) || tries > 300) clearInterval(naming[id]);
-    }, 2000);
+  const agentPid: Record<string, number> = {};
+  async function readNames() {
+    const ids = Object.values(tabs).flat().filter((id) => !logs[id] && !readers[id]);
+    if (!ids.length) return;
+    const got = await invoke<Record<string, { pid: number | null; name: string; session: string | null }>>('tab_names', { ids, ai: agent ?? '' }).catch(() => ({}));
+    for (const [id, r] of Object.entries(got)) {
+      if (names[id] !== r.name) names[id] = r.name;
+      if (r.pid) agentPid[id] = r.pid;
+      else delete agentPid[id];
+      if (r.session) chats[id] = r.session;
+      else if (!r.pid) delete chats[id];
+    }
   }
 
   function show(id: string) {
-    if (agentPid[id]) readName(id);
     active[folderOf(id)] = id;
     if (sess[id]?.state === 'waiting') sess[id].state = 'idle';
     select(folderOf(id));
@@ -458,6 +443,7 @@
   function newTab() {
     if (!current) return;
     const id = current + SEP + Date.now();
+    if (settings.combined_tabs) combinedOrder = insertAfter(barTabs, sid, id);
     tabs[current] = [...(tabs[current] ?? []), id];
     active[current] = id;
     focusNow();
@@ -530,7 +516,8 @@
     delete sess[id];
     delete logs[id];
     delete readers[id];
-    nameAgent(id, false);
+    delete names[id];
+    delete agentPid[id];
     localStorage.removeItem(screenKey(id));
     if (!tabs[f]) return;
     if (rest.length) {
@@ -743,6 +730,7 @@
     const s = sess[id];
     if (s) { s.done = true; s.state = 'idle'; }
     delete chats[id];
+    readNames();
     const f = folders.find((x) => x.path === folderOf(id));
     if (f && !(tabs[f.path] ?? []).some((t) => sess[t] && !sess[t].done)) {
       f.harness = 'zsh';
@@ -1004,7 +992,7 @@
   }
 
   function resumeSession(folder: string, _session: string, cmd: string, live: number | null, anyway: boolean) {
-    const open = live ? Object.keys(agentPid).find((t) => agentPid[t].pid === live) : undefined;
+    const open = live ? Object.keys(agentPid).find((t) => agentPid[t] === live) : undefined;
     if (live && !open && !anyway) return false;
     searching = false;
     if (open) show(open);
@@ -1193,7 +1181,6 @@
       followed = data.moved;
       log = data.log;
       harness = data.harness;
-      invoke<string[]>('agents').then((a) => (agents = a)).catch(() => {});
       invoke<string | null>('ready_harness').then((h) => (found = h)).catch(() => (found = null));
       offs.push(await listen<[string, string]>('said', ({ payload: [path, text] }) => {
         const f = folders.find((x) => x.path === path);
@@ -1209,6 +1196,7 @@
       clearInterval(spinner);
       indexing = null;
       if (!(await restoreTabs()) && list[0]) select(list[0].path);
+      setTimeout(readNames, 1500);
       restored = true;
 
       offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
@@ -1222,8 +1210,11 @@
         else MENU[payload]?.();
       }));
       offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
-        terms[id]?.write(data);
-        if (id === sid && picks[id]?.length) placePicks();
+        terms[id]?.write(data, () => {
+          if (!picks[id]?.length) return;
+          if (terms[id]?.atShell() && !terms[id]?.atPrompt()) picks[id] = [];
+          else if (id === sid) placePicks();
+        });
         const f = folders.find((x) => x.path === folderOf(id));
         if (!f) return;
         f.out = Date.now();
@@ -1242,11 +1233,10 @@
         const folder = folderOf(id);
         (commands[folder] ??= []).unshift({ cmd, at: Date.now() });
         picks[id] = [];
-        titles[id] = cmd.split(' ')[0];
-        nameAgent(id, agents.includes(titles[id]));
         sess[id] = { last: cmd, at: Date.now(), out: Date.now(), state: 'running' };
         const f = folders.find((x) => x.path === folder);
-        if (f) { f.last = cmd; f.at = Date.now(); f.state = 'running'; f.harness = titles[id]; }
+        if (f) { f.last = cmd; f.at = Date.now(); f.state = 'running'; f.harness = cmd.split(' ')[0]; }
+        setTimeout(readNames, 400);
       }));
       offs.push(await listen<[string, string]>('icon', ({ payload: [id, icon] }) => {
         const f = folders.find((x) => x.path === id);
@@ -1266,6 +1256,7 @@
       for (const f of folders) if (f.state === 'running' && f.out && now - f.out > 2500) f.state = 'idle';
       for (const s of Object.values(sess)) if (s.state === 'running' && now - s.out > 2500) s.state = 'idle';
       if (Math.floor(now / 1000) % 2 === 0) pollTasks();
+      else readNames();
     }, 1000);
     return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('contextmenu', noWebMenu); };
   });
@@ -1354,7 +1345,7 @@
                 {@const s = sess[t]}
                 <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? `⌘${i + 1}` : undefined}>
                   <span class="dim">{i + 1}</span>
-                  <span class="clip">{logs[t] || readers[t] ? titles[t] : s ? s.last : 'zsh'}</span>
+                  <span class="clip">{logs[t] || readers[t] ? titles[t] : names[t] ?? 'zsh'}</span>
                   <span class="tiny" class:waiting={s?.state === 'waiting'} class:running={s?.state === 'running'}>{s ? stateText(s) : ''}</span>
                 </button>
               {/each}
@@ -1385,7 +1376,9 @@
           e.preventDefault();
           e.stopPropagation();
           const t = e.dataTransfer?.getData(ENTRY);
-          if (t && current) pasteInto(current, JSON.parse(t));
+          const asset = e.dataTransfer?.getData(ASSET);
+          if (asset && current) pasteInto(current, `${shellPath(asset)} `);
+          else if (t && current) pasteInto(current, JSON.parse(t));
           else if (dragFrom && current && dragFrom !== current) openLink(dragFrom, current);
         }}>
         {#each Object.entries(tabs).flatMap(([folder, ids]) => ids.map((id) => ({ folder, id }))) as { folder, id } (id)}
@@ -1521,7 +1514,7 @@
           {#each curTasks as t (t.pid)}
             <div class="task">
               <button class="run" onclick={() => expand(t)} title={t.log ? 'open its output in a tab' : 'go to its tab'}>
-                <span class="ok">●</span><span class="clip">{t.cmd}</span><span class="dim tiny">{dur(t.secs)}</span><span class="dim">↗</span>
+                <span class="ok">●</span><span class="clip" title={t.cmd}>{t.name}</span><span class="dim tiny">{dur(t.secs)}</span><span class="dim">↗</span>
               </button>
               <div class="taskinfo dim tiny">
                 {#each t.ports as p (p)}<button class="port" onclick={() => openUrl(`http://localhost:${p}`)}>localhost:{p}</button>{/each}

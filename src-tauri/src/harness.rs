@@ -133,8 +133,9 @@ pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
     None
 }
 
-pub fn at_shell(procs: &[Proc], shell: u32) -> bool {
-    procs.iter().any(|p| p.pid == shell) && under(procs, shell).is_none()
+pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
+    let front = procs.iter().find(|p| p.pid == shell)?.tpgid;
+    procs.iter().find(|p| p.pid == front && front != shell)
 }
 
 pub struct Saved {
@@ -190,6 +191,17 @@ impl Harness {
             rows.collect()
         };
         read().unwrap_or_default()
+    }
+
+    // ponytail: two codex chats in one folder started together may swap names; codex does not say which process owns a thread.
+    pub fn live_thread(&self, home: &Path, cwd: &str, since_ms: u64) -> Option<(String, Option<String>)> {
+        let conn = rusqlite::Connection::open_with_flags(self.threads_db(home)?, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        conn.query_row(
+            "select id, coalesce(nullif(name, ''), nullif(title, '')) from threads \
+             where archived = 0 and cwd = ?1 and updated_at_ms >= ?2 order by updated_at_ms desc limit 1",
+            rusqlite::params![cwd, since_ms as i64],
+            |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.map(|n| core::one_line(&n)))),
+        ).ok()
     }
 
     fn transcripts(&self, home: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -348,7 +360,7 @@ mod tests {
 
     #[test]
     fn the_agent_running_in_a_tab_is_found_by_name_under_its_shell() {
-        let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, secs: 1, cmd: cmd.into() };
+        let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, tpgid: 0, secs: 1, cmd: cmd.into() };
         let procs = [p(10, 1, "-zsh"), p(11, 10, "/opt/bin/codex --full-auto"), p(20, 1, "-zsh"), p(21, 20, "node /usr/lib/node_modules/claude"), p(22, 21, "rg x")];
         assert_eq!(under(&procs, 10).map(|(h, pid)| (h.bin, pid)), Some(("codex", 11)));
         assert_eq!(under(&procs, 20).map(|(h, pid)| (h.bin, pid)), Some(("claude", 21)));
@@ -357,12 +369,12 @@ mod tests {
     }
 
     #[test]
-    fn a_line_counts_as_typed_at_the_shell_only_when_the_shell_is_seen_with_no_agent_under_it() {
-        let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, secs: 1, cmd: cmd.into() };
-        assert!(at_shell(&[p(30, 1, "-zsh"), p(31, 30, "vim")], 30));
-        assert!(!at_shell(&[p(20, 1, "-zsh"), p(21, 20, "claude --resume x")], 20));
-        assert!(!at_shell(&[], 20));
-        assert!(!at_shell(&[p(40, 1, "-zsh")], 20));
+    fn the_program_in_front_of_a_tab_is_the_one_holding_its_terminal() {
+        let p = |pid: u32, ppid: u32, front: u32, secs: u64, cmd: &str| Proc { pid, ppid, tpgid: front, secs, cmd: cmd.into() };
+        assert_eq!(foreground(&[p(60, 1, 61, 9, "-zsh")], 60), None);
+        assert_eq!(foreground(&[], 20), None);
+        assert_eq!(foreground(&[p(30, 1, 31, 9, "-zsh"), p(31, 30, 31, 5, "cat")], 30).map(|f| f.pid), Some(31));
+        assert_eq!(foreground(&[p(30, 1, 30, 9, "-zsh"), p(31, 30, 30, 5, "sleep 9")], 30), None);
     }
 
     #[test]
@@ -376,5 +388,23 @@ mod tests {
         assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta work".into())));
         assert_eq!(claude.live_session(home.path(), 7), None);
         assert!(ALL.iter().filter(|h| h.live.is_none()).all(|h| h.live_session(home.path(), 42).is_none()));
+    }
+
+    #[test]
+    fn a_running_codex_is_named_by_the_thread_it_used_in_its_folder_since_it_started() {
+        let home = tempfile::tempdir().unwrap();
+        let codex = named("codex").unwrap();
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let db = rusqlite::Connection::open(home.path().join(".codex/state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "create table threads (id text, cwd text, name text, title text, updated_at_ms integer, archived integer);
+             insert into threads values ('old', '/p/alpha', 'last week', 'x', 1000, 0);
+             insert into threads values ('t1', '/p/alpha', '', 'fix the login bug', 5000, 0);
+             insert into threads values ('t2', '/p/beta', 'beta work', 'x', 6000, 0);",
+        ).unwrap();
+        assert_eq!(codex.live_thread(home.path(), "/p/alpha", 4000), Some(("t1".into(), Some("fix the login bug".into()))));
+        assert_eq!(codex.live_thread(home.path(), "/p/beta", 4000), Some(("t2".into(), Some("beta work".into()))));
+        assert_eq!(codex.live_thread(home.path(), "/p/alpha", 9000), None);
+        assert_eq!(named("claude").unwrap().live_thread(home.path(), "/p/alpha", 0), None);
     }
 }

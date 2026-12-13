@@ -2,7 +2,7 @@ use super::*;
 
 pub(crate) fn procs_within(age: Duration) -> Vec<core::Proc> {
     static CACHE: LazyLock<Mutex<core::Recent<Vec<core::Proc>>>> = LazyLock::new(Default::default);
-    CACHE.lock().unwrap().get(Instant::now(), age, || parse_ps(&stdout(&["ps", "-axww", "-o", "pid=,ppid=,etime=,command="]))).clone()
+    CACHE.lock().unwrap().get(Instant::now(), age, || parse_ps(&stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]))).clone()
 }
 
 pub(crate) fn procs() -> Vec<core::Proc> {
@@ -24,11 +24,6 @@ pub(crate) fn shell_of(st: &App, id: &str) -> Option<u32> {
 fn clip(app: &AppHandle, text: String) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     app.clipboard().write_text(text).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub(crate) fn agents() -> Vec<&'static str> {
-    harness::ALL.iter().map(|h| h.bin).collect()
 }
 
 #[tauri::command]
@@ -82,20 +77,70 @@ pub(crate) fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
 pub(crate) struct Named {
     pid: Option<u32>,
     agent: Option<String>,
-    name: Option<String>,
+    name: String,
     session: Option<String>,
 }
 
-#[tauri::command]
-pub(crate) async fn agent_name(st: State<'_, App>, id: String, pid: Option<u32>, agent: Option<String>) -> Result<Named, String> {
-    let shell = shell_of(&st, &id);
-    tauri::async_runtime::spawn_blocking(move || {
-        let known = pid.zip(agent.as_deref().and_then(harness::named)).map(|(p, h)| (h, p));
-        let Some((h, pid)) = known.or_else(|| live_agent(shell).ok()) else { return Named::default() };
-        match h.live_name(&home(), pid) {
-            Some(name) => Named { pid: Some(pid), agent: Some(h.bin.into()), name, session: h.live_session(&home(), pid) },
-            None => Named::default(),
+fn cwd_of(pid: u32) -> Option<String> {
+    static SEEN: LazyLock<Mutex<HashMap<u32, String>>> = LazyLock::new(Default::default);
+    if let Some(c) = SEEN.lock().unwrap().get(&pid) {
+        return Some(c.clone());
+    }
+    let cwd = stdout(&["lsof", "-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"]).lines().find_map(|l| l.strip_prefix('n').map(str::to_string))?;
+    SEEN.lock().unwrap().insert(pid, cwd.clone());
+    Some(cwd)
+}
+
+fn agent_named(h: &'static harness::Harness, pid: u32, secs: u64) -> Named {
+    let (name, session) = if h.live.is_some() {
+        (h.live_name(&home(), pid).flatten(), h.live_session(&home(), pid))
+    } else {
+        let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64).saturating_sub((secs + 1) * 1000);
+        cwd_of(pid).and_then(|c| h.live_thread(&home(), &c, started)).map_or((None, None), |(id, name)| (name, Some(id)))
+    };
+    Named { pid: Some(pid), agent: Some(h.bin.into()), name: name.unwrap_or_else(|| h.bin.into()), session }
+}
+
+pub(crate) fn run_label(cmd: &str, secs: u64, ai: &str, folder: &str) -> String {
+    static NAMED: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
+    let plain = core::run_name(cmd);
+    if ai.is_empty() || secs < 3 {
+        return plain;
+    }
+    let mut named = NAMED.lock().unwrap();
+    if let Some(n) = named.get(cmd) {
+        return n.clone().unwrap_or(plain);
+    }
+    named.insert(cmd.to_string(), None);
+    let (cmd, ai) = (cmd.to_string(), ai.to_string());
+    let prompt = format!(
+        "Give this running terminal process a short name of one to three lowercase words that says what it is doing, \
+         like \"dev server\", \"test watcher\" or \"db migration\".\nProject folder: {}\nCommand: {}\nReply with only the name.",
+        name_of(folder), core::masked(&cmd)
+    );
+    std::thread::spawn(move || {
+        if let Some(n) = ask_harness(&ai, &prompt).ok().as_deref().and_then(core::ai_name) {
+            NAMED.lock().unwrap().insert(cmd, Some(n));
         }
+    });
+    plain
+}
+
+pub(crate) fn name_tab(procs: &[core::Proc], shell: u32, folder: &str, ai: &str) -> Option<Named> {
+    let me = procs.iter().find(|p| p.pid == shell)?;
+    Some(match (harness::under(procs, shell), harness::foreground(procs, shell)) {
+        (Some((h, pid)), _) => agent_named(h, pid, procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.secs)),
+        (None, Some(front)) => Named { name: run_label(&front.cmd, front.secs, ai, folder), ..Default::default() },
+        (None, None) => Named { name: core::run_name(&me.cmd), ..Default::default() },
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn tab_names(st: State<'_, App>, ids: Vec<String>, ai: String) -> Result<HashMap<String, Named>, String> {
+    let shells: Vec<(String, u32)> = ids.into_iter().filter_map(|id| Some((shell_of(&st, &id)?, id)).map(|(s, id)| (id, s))).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let procs = procs();
+        shells.into_iter().filter_map(|(id, shell)| Some((id.clone(), name_tab(&procs, shell, folder_of(&id), &ai)?))).collect()
     })
     .await
     .map_err(|e| e.to_string())

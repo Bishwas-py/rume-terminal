@@ -507,6 +507,13 @@ pub fn settings_patch(text: &str, now: &serde_json::Value, themes: &[String]) ->
     flag(&mut patch, "log", &["log", "notes", "right"]);
     flag(&mut patch, "suggest_on_open", &["suggestions", "suggest", "suggestion"]);
     flag(&mut patch, "prompt_row", &["row", "header"]);
+    if has(&["tab", "tabs", "bar"]) {
+        if has(&["combined", "combine", "one", "single", "together", "merged", "merge", "all"]) {
+            patch.insert("combined_tabs".into(), true.into());
+        } else if has(&["separate", "separated", "split", "apart", "each", "per"]) {
+            patch.insert("combined_tabs".into(), false.into());
+        }
+    }
     let ai: Vec<&str> = std::iter::once("ai").chain(crate::harness::ALL.iter().map(|h| h.bin)).collect();
     flag(&mut patch, "ai", &ai);
     (!patch.is_empty()).then_some(patch.into())
@@ -864,6 +871,10 @@ mod tests {
         assert_eq!(p("background #203040"), Some(r##"{"bg":"#203040"}"##.into()));
         assert_eq!(p("turn off ai"), Some(r#"{"ai":false}"#.into()));
         assert_eq!(p("enable claude"), Some(r#"{"ai":true}"#.into()));
+        assert_eq!(p("tab combined"), Some(r#"{"combined_tabs":true}"#.into()));
+        assert_eq!(p("all sessions in one tab bar"), Some(r#"{"combined_tabs":true}"#.into()));
+        assert_eq!(p("separate tabs"), Some(r#"{"combined_tabs":false}"#.into()));
+        assert_eq!(p("tabs per project"), Some(r#"{"combined_tabs":false}"#.into()));
         assert_eq!(p("write me a song"), None);
     }
 

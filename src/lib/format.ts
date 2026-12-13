@@ -6,4 +6,6 @@ export const ago = (t: number, now: number) => {
   return s < 172800 ? 'yesterday' : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 };
 
-export const bytes = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+export const shellPath = (p: string) => p.replace(/[^\w./~@%+=:,-]/g, '\\$&');
+
+export const bytes =(b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);

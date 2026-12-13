@@ -1,6 +1,12 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, keepOrder, moved, shiftOf } from './tabs';
+import { dropAt, insertAfter, keepOrder, moved, shiftOf } from './tabs';
+
+test('a new tab lands right after the one you are on, or at the end if that one is unknown', () => {
+  expect(insertAfter(['a', 'b', 'c'], 'a', 'n')).toEqual(['a', 'n', 'b', 'c']);
+  expect(insertAfter(['a', 'b', 'c'], 'c', 'n')).toEqual(['a', 'b', 'c', 'n']);
+  expect(insertAfter(['a', 'b'], 'zz', 'n')).toEqual(['a', 'b', 'n']);
+});
 
 describe('combined tab order', () => {
   test('keeps the saved order, drops closed tabs and puts new ones at the end', () => {

@@ -1,6 +1,12 @@
 // @ts-nocheck
 import { expect, test } from 'bun:test';
-import { ago, bytes } from './format';
+import { ago, bytes, shellPath } from './format';
+
+test('a dropped path is escaped the way a shell reads it back', () => {
+  expect(shellPath('/Users/sam/Projects/alpha/banner.png')).toBe('/Users/sam/Projects/alpha/banner.png');
+  expect(shellPath('/Users/sam/My Files/shot (2).png')).toBe('/Users/sam/My\\ Files/shot\\ \\(2\\).png');
+  expect(shellPath("/tmp/it's&$x.png")).toBe("/tmp/it\\'s\\&\\$x.png");
+});
 
 test('ago says how long since, in the largest unit that fits', () => {
   const now = Date.UTC(2026, 5, 15, 12);

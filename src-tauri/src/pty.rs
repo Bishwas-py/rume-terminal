@@ -102,14 +102,11 @@ pub(crate) fn pty_write(app: AppHandle, st: State<App>, id: String, data: String
     let mut ss = st.sessions.lock().unwrap();
     let s = ss.get_mut(&id).ok_or("no session")?;
     let cmd = feed_input(&mut s.line, &data);
+    let at_prompt = s.child.process_id().is_some_and(|sh| s.master.process_group_leader() == Some(sh as i32));
     s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-    let shell = s.child.process_id();
     drop(ss);
-    let Some(cmd) = cmd else { return Ok(()) };
+    let Some(cmd) = cmd.filter(|_| at_prompt) else { return Ok(()) };
     std::thread::spawn(move || {
-        if !shell.is_some_and(|sh| harness::at_shell(&procs_within(Duration::ZERO), sh)) {
-            return;
-        }
         let st = app.state::<App>();
         let folder = folder_of(&id);
         st.last_cmd.lock().unwrap().insert(folder.to_string(), cmd.clone());

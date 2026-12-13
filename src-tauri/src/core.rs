@@ -966,6 +966,7 @@ impl<T> Recent<T> {
 pub struct Proc {
     pub pid: u32,
     pub ppid: u32,
+    pub tpgid: u32,
     pub secs: u64,
     pub cmd: String,
 }
@@ -974,6 +975,7 @@ pub struct Proc {
 pub struct Task {
     pub pid: u32,
     pub cmd: String,
+    pub name: String,
     pub secs: u64,
     pub ports: Vec<u16>,
     pub log: Option<String>,
@@ -994,9 +996,9 @@ pub fn parse_ps(text: &str) -> Vec<Proc> {
     text.lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
-            let (pid, ppid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, etime_secs(it.next()?)?);
+            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?, etime_secs(it.next()?)?);
             let cmd = it.collect::<Vec<_>>().join(" ");
-            (!cmd.is_empty()).then_some(Proc { pid, ppid, secs, cmd })
+            (!cmd.is_empty()).then_some(Proc { pid, ppid, tpgid, secs, cmd })
         })
         .collect()
 }
@@ -1047,6 +1049,72 @@ pub fn prog(cmd: &str) -> &str {
 }
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
+const INTERPRETERS: &[&str] = &["python", "node", "bun", "deno", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "fish"];
+
+pub fn run_name(cmd: &str) -> String {
+    let mut words = cmd.split_whitespace();
+    let first = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-');
+    let interpreter = INTERPRETERS.contains(&first.to_lowercase().trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'));
+    let prog = if interpreter { first.to_lowercase() } else { first.to_string() };
+    let args: Vec<&str> = words.collect();
+    if interpreter && args.iter().any(|a| matches!(*a, "-c" | "-e" | "--eval" | "-p" | "--print")) {
+        return prog;
+    }
+    let (mut what, mut flag_value, mut run_skipped) = (Vec::new(), false, false);
+    for a in args {
+        if a.starts_with('-') || a.contains('=') {
+            if !what.is_empty() {
+                break;
+            }
+            flag_value = a.starts_with('-') && !a.contains('=');
+            continue;
+        }
+        if std::mem::take(&mut flag_value) && !a.contains(['.', '/', '@']) {
+            continue;
+        }
+        if interpreter && what.is_empty() && a == "run" && !std::mem::replace(&mut run_skipped, true) {
+            continue;
+        }
+        what.push(a.rsplit('/').next().unwrap_or(a));
+        if what.len() == 2 {
+            break;
+        }
+    }
+    let name = match (interpreter, what.is_empty()) {
+        (_, true) => prog.to_string(),
+        (true, false) => what.join(" "),
+        (false, false) => format!("{prog} {}", what.join(" ")),
+    };
+    if name.chars().count() > 28 { format!("{}…", name.chars().take(27).collect::<String>()) } else { name }
+}
+
+pub fn ai_name(reply: &str) -> Option<String> {
+    let line = reply.trim().lines().next()?.trim();
+    let line = line.split_once(':').map_or(line, |(_, rest)| rest);
+    let name = line.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    (!name.is_empty() && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
+}
+
+pub fn masked(cmd: &str) -> String {
+    let secret = |w: &str| ["key", "token", "secret", "password", "passwd", "auth"].iter().any(|s| w.to_lowercase().contains(s));
+    let mut hide = false;
+    let words = cmd.split_whitespace().map(|w| {
+        if std::mem::take(&mut hide) {
+            return "***".to_string();
+        }
+        if let Some((k, _)) = w.split_once('=').filter(|(k, _)| secret(k)) {
+            return format!("{k}=***");
+        }
+        if w.starts_with('-') && secret(w) {
+            hide = true;
+        }
+        match (w.find("://"), w.find('@')) {
+            (Some(s), Some(at)) if at > s && w[s + 3..at].contains(':') => format!("{}***{}", &w[..s + 3], &w[at..]),
+            _ => w.to_string(),
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
 
 fn short_cmd(cmd: &str) -> String {
     match cmd.split_once(' ') {
@@ -1071,7 +1139,7 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
         ports
     };
     let task = |p: &Proc, log: Option<String>, tab: &str, by: &str| Task {
-        pid: p.pid, cmd: short_cmd(&p.cmd), secs: p.secs, ports: ports_under(p.pid), log, tab: tab.into(), by: by.into(),
+        pid: p.pid, cmd: short_cmd(&p.cmd), name: run_name(&p.cmd), secs: p.secs, ports: ports_under(p.pid), log, tab: tab.into(), by: by.into(),
     };
     let mut out = Vec::new();
     for (shell, tab) in shells {
@@ -1692,11 +1760,51 @@ not json at all
     }
 
     #[test]
+    fn a_running_program_is_named_by_what_it_runs_not_by_its_interpreter_or_path() {
+        assert_eq!(run_name("/usr/bin/python3 -u server.py --port 80"), "server.py");
+        assert_eq!(run_name("python3 manage.py runserver 0.0.0.0:8000"), "manage.py runserver");
+        assert_eq!(run_name("python3 -m http.server 8000"), "http.server 8000");
+        assert_eq!(run_name("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -c import time"), "python3.12");
+        assert_eq!(run_name("python3"), "python3");
+        assert_eq!(run_name("node /app/node_modules/.bin/vite --host"), "vite");
+        assert_eq!(run_name("node -e setTimeout(()=>{},3000)"), "node");
+        assert_eq!(run_name("bun run dev"), "dev");
+        assert_eq!(run_name("npm run dev"), "npm run dev");
+        assert_eq!(run_name("cargo run --release"), "cargo run");
+        assert_eq!(run_name("vim /home/sam/notes/todo.md"), "vim todo.md");
+        assert_eq!(run_name("ssh sam@globex.dev"), "ssh sam@globex.dev");
+        assert_eq!(run_name("-zsh"), "zsh");
+        assert_eq!(run_name("/Library/Developer/CommandLineTools/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python -u -c import time;"), "python");
+        assert_eq!(run_name("/Applications/Xcode.app/Contents/MacOS/Python manage.py runserver"), "manage.py runserver");
+        assert_eq!(run_name("vim -u NONE notes.md"), "vim notes.md");
+        assert_eq!(run_name("python3 -X dev server.py"), "server.py");
+        assert_eq!(run_name("ssh -p 22 sam@globex.dev"), "ssh sam@globex.dev");
+        assert!(run_name(&format!("tail -f {}", "x".repeat(80))).chars().count() <= 28);
+    }
+
+    #[test]
+    fn only_a_short_plain_name_from_the_ai_is_kept() {
+        assert_eq!(ai_name("dev server").as_deref(), Some("dev server"));
+        assert_eq!(ai_name("  \"Test Watcher.\"\n").as_deref(), Some("test watcher"));
+        assert_eq!(ai_name("Name: db migration").as_deref(), Some("db migration"));
+        assert_eq!(ai_name("This process appears to be a long running web server for the app"), None);
+        assert_eq!(ai_name(""), None);
+    }
+
+    #[test]
+    fn a_command_sent_to_the_ai_for_naming_hides_secrets() {
+        assert_eq!(masked("deploy --token abc123 --env prod"), "deploy --token *** --env prod");
+        assert_eq!(masked("psql postgres://sam:hunter2@db/app"), "psql postgres://***@db/app");
+        assert_eq!(masked("run API_KEY=sk-1 --password=hunter2 x"), "run API_KEY=*** --password=*** x");
+        assert_eq!(masked("python3 serve.py --port 80"), "python3 serve.py --port 80");
+    }
+
+    #[test]
     fn ps_lines_parse_with_elapsed_time() {
-        let ps = "  101     1      05:12 /bin/zsh -l\n  102   101 1-02:03:04 claude --x\n  bad line\n";
+        let ps = "  101     1   102     05:12 /bin/zsh -l\n  102   101   102 1-02:03:04 claude --x\n  bad line\n";
         assert_eq!(parse_ps(ps), vec![
-            Proc { pid: 101, ppid: 1, secs: 312, cmd: "/bin/zsh -l".into() },
-            Proc { pid: 102, ppid: 101, secs: 93784, cmd: "claude --x".into() },
+            Proc { pid: 101, ppid: 1, tpgid: 102, secs: 312, cmd: "/bin/zsh -l".into() },
+            Proc { pid: 102, ppid: 101, tpgid: 102, secs: 93784, cmd: "claude --x".into() },
         ]);
     }
 
@@ -1710,7 +1818,7 @@ not json at all
 
     #[test]
     fn tasks_are_background_jobs_and_tab_commands_not_agents_or_wrappers() {
-        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, secs: 60, cmd: cmd.into() };
+        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, tpgid: 0, secs: 60, cmd: cmd.into() };
         let procs = vec![
             p(1, 0, "/bin/zsh -l"), p(2, 1, "claude --dangerously-skip-permissions"),
             p(3, 2, "node /x/mcp-server.js"),
@@ -1724,8 +1832,8 @@ not json at all
         let shells = vec![(1, "tab1".to_string()), (10, "tab2".to_string()), (20, "tab3".to_string())];
         let t = find_tasks(&procs, &shells, &files, &ports);
         assert_eq!(t, vec![
-            Task { pid: 5, cmd: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
-            Task { pid: 11, cmd: "python3 serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
+            Task { pid: 5, cmd: "npm run dev".into(), name: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
+            Task { pid: 11, cmd: "python3 serve.py".into(), name: "serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
         ]);
     }
 

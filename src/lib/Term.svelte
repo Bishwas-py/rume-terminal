@@ -17,7 +17,7 @@
   import { svg } from '$lib/categories';
 
   export type TermApi = {
-    write: (d: string) => void;
+    write: (d: string, done?: () => void) => void;
     text: (lines: number) => string;
     selection: () => string;
     paste: (text: string) => void;
@@ -260,7 +260,7 @@
     term.onScroll(swatches);
 
     register(id, {
-      write: (d) => term.write(d),
+      write: (d, done) => term.write(d, done),
       text: (n) => {
         const b = term.buffer.active;
         const out: string[] = [];
