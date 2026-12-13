@@ -11,7 +11,7 @@
   let box = $state<HTMLDivElement>();
 
   function mark(start: number, end: number) {
-    if (!layer || !('highlights' in CSS)) return;
+    if (!layer || plain || !('highlights' in CSS)) return;
     const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let seen = 0;
@@ -74,10 +74,18 @@
   const rel = $derived(path.startsWith(folder + '/') ? path.slice(folder.length + 1) : path);
   const ext = $derived((path.split('/').pop() ?? '').split('.').pop()?.toLowerCase() ?? '');
   const escape = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+  const plain = $derived((text?.length ?? 0) > 100_000);
+  let shape = $state('');
+  $effect(() => {
+    if (!plain) return;
+    const t = text ?? '';
+    const wait = setTimeout(() => (shape = t), shape ? 300 : 0);
+    return () => clearTimeout(wait);
+  });
   const html = $derived.by(() => {
     if (!text) return '';
+    if (plain) return escape(shape);
     const lang = ALIAS[ext] ?? ext;
-    if (text.length > 300_000) return escape(text);
     if (hljs.getLanguage(lang)) return hljs.highlight(text, { language: lang }).value;
     return text.length < 50_000 ? hljs.highlightAuto(text).value : escape(text);
   });
@@ -132,7 +140,7 @@
     {:else if text === null}
       <p class="dim note">can't show this file. it's missing, binary, or bigger than 4 MB.</p>
     {:else}
-      <div class="code" bind:this={box}><pre class="nums dim" aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><div class="edit"><pre class="hljs" aria-hidden="true" bind:this={layer}>{@html html}{' '}</pre><textarea bind:this={area} bind:value={text} onkeydown={editKey} onfocus={unmark} oninput={unmark} aria-label="Edit {rel}" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div></div>
+      <div class="code" bind:this={box}><pre class="nums dim" aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><div class="edit" class:plain><pre class="hljs" aria-hidden="true" bind:this={layer}>{@html html}{' '}</pre><textarea bind:this={area} bind:value={text} onkeydown={editKey} onfocus={unmark} oninput={unmark} aria-label="Edit {rel}" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div></div>
     {/if}
   {:else if diff === null}
     <p class="dim note">this folder isn't a git repository, so there is nothing to compare against.</p>
@@ -146,7 +154,7 @@
 
 <style>
   .reader { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 8px 12px; font-size: calc(var(--ui-size) * var(--panel-zoom, 1)); }
-  .gone { visibility: hidden; }
+  .gone { visibility: hidden; content-visibility: hidden; }
   .head { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   .head .clip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .views { display: flex; gap: 2px; }
@@ -160,14 +168,18 @@
   .tools :global(.findbar) { position: static; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
   .tools :global(.findbar input) { width: 160px; }
   pre { margin: 0; font: inherit; line-height: 1.5; tab-size: 4; }
-  .nums { text-align: right; padding-right: 14px; user-select: none; position: sticky; left: 0; background: var(--bg); }
+  .nums { text-align: right; padding: 0 12px 0 6px; margin-right: 12px; user-select: none; position: sticky; left: 0; z-index: 1;
+    background: color-mix(in srgb, var(--term-bg) 60%, transparent); backdrop-filter: blur(10px); border-right: 1px solid var(--line); }
   .diff { flex: 1; user-select: text; }
   .edit { position: relative; flex: 1; min-height: 100%; }
   .edit pre { width: max-content; min-width: 100%; }
   .edit textarea { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: none; resize: none; overflow: hidden;
     background: transparent; color: transparent; caret-color: var(--text); font: inherit; line-height: 1.5; tab-size: 4; white-space: pre; }
-  .edit textarea::selection { background: var(--term-sel, var(--sel)); color: transparent; }
-  :global(::highlight(find)) { background-color: var(--term-sel, var(--sel)); }
+  .edit textarea::selection { background: color-mix(in srgb, var(--term-sel, var(--sel)) 45%, transparent); color: transparent; }
+  .edit.plain pre { visibility: hidden; }
+  .edit.plain textarea { color: var(--text); }
+  .edit.plain textarea::selection { color: var(--text); }
+  :global(::highlight(find)) { background-color: color-mix(in srgb, var(--term-sel, var(--sel)) 55%, transparent); }
   .small { font-size: 0.85em; white-space: nowrap; }
   .link { color: var(--accent); text-decoration: underline; padding: 0; }
   .diff span { display: block; padding: 0 6px; }

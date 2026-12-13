@@ -11,15 +11,18 @@
   import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
   import TaskLog from '$lib/TaskLog.svelte';
   import Reader from '$lib/Reader.svelte';
-  import Term, { type TermApi, type Pick } from '$lib/Term.svelte';
+  import Term, { type TermApi, type Pick, screenKey } from '$lib/Term.svelte';
   import Search, { type Item, type Did, type Thinking, type Later } from '$lib/Search.svelte';
   import SettingsBox, { type Settings } from '$lib/Settings.svelte';
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
+  import { copyText } from '$lib/copy.svelte';
+  import { ago as agoAt } from '$lib/format';
+  import { dropAt, keepOrder, moved, shiftOf } from '$lib/tabs';
+  import Files, { type Asset } from '$lib/Files.svelte';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
-  type Asset = { folder: string; path: string; name: string; kind: string; size: number; at: number; by: string };
   type Entry = { text: string; folder: string; at: number; image?: string; images?: string[] };
 
   const BUILT_IN = ['system', 'paper', 'night', 'focus'];
@@ -94,10 +97,9 @@
     choices = [...saved.map((s) => ({ key: s.file, ...s })), { key: 'path', name: from, at: 0, file: from }];
     chosen = choices[0]?.key ?? '';
   }
-  let copied = $state(false);
   let themes = $state({ dir: '', list: [] as string[], current: 'system' });
   let themeOpen = $state(false);
-  let settings = $state<Settings>({ see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: {}, font: '', suggest_on_open: true, prompt_row: true, ai: true, bg: '' });
+  let settings = $state<Settings>({ see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: {}, font: '', suggest_on_open: true, prompt_row: true, combined_tabs: false, ai: true, bg: '' });
   const agent = $derived(settings.ai === false ? null : found);
   let settingsOpen = $state(false);
   let tip = $state<{ text: string; x: number; y: number } | null>(null);
@@ -167,16 +169,70 @@
   const cur = $derived(folders.find((f) => f.path === current));
   const sid = $derived(active[current] ?? current);
   const curTabs = $derived(tabs[current] ?? []);
-  let dragTab = $state('');
-  function moveTab(folder: string, from: string, to: string, after: boolean) {
-    if (!tabs[folder].includes(from)) return;
-    const rest = tabs[folder].filter((x) => x !== from);
-    const next = rest.toSpliced(rest.indexOf(to) + (after ? 1 : 0), 0, from);
-    if (next.join() !== tabs[folder].join()) tabs[folder] = next;
-  }
   const order = $derived([...roots, ...list].flatMap((f) => tabs[f.path] ?? []));
+  let combinedOrder = $state<string[]>([]);
+  const barTabs = $derived(settings.combined_tabs ? keepOrder(combinedOrder, order) : curTabs);
+  $effect(() => {
+    if (settings.combined_tabs && barTabs.join() !== combinedOrder.join()) combinedOrder = barTabs;
+  });
+  function reorderBar(from: number, to: number) {
+    const next = moved(barTabs, from, to);
+    if (settings.combined_tabs) combinedOrder = next;
+    else tabs[current] = next;
+  }
+  const iconOf = (id: string) => folders.find((f) => f.path === folderOf(id))?.icon;
+
+  type TabDrag = { from: number; to: number; startX: number; dx: number; cells: DOMRect[]; moving: boolean; landing: boolean };
+  let tabDrag = $state<TabDrag | null>(null);
+  let settling = $state(false);
+  function grabTab(e: PointerEvent, i: number) {
+    if (e.button !== 0 || tabDrag || (e.target as HTMLElement).closest('.x')) return;
+    const cells = [...(e.currentTarget as HTMLElement).parentElement!.children].map((c) => c.getBoundingClientRect());
+    tabDrag = { from: i, to: i, startX: e.clientX, dx: 0, cells, moving: false, landing: false };
+  }
+  function dragTab(e: PointerEvent) {
+    const d = tabDrag;
+    if (!d || d.landing) return;
+    const dx = e.clientX - d.startX;
+    if (!d.moving) {
+      if (Math.abs(dx) < 4) return;
+      d.moving = true;
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      addEventListener('keydown', cancelTabDrag, true);
+    }
+    d.dx = dx;
+    d.to = dropAt(d.cells.map((r) => r.left + r.width / 2), d.from, d.cells[d.from].left + d.cells[d.from].width / 2 + dx);
+  }
+  function landTab(to: number) {
+    const d = tabDrag;
+    removeEventListener('keydown', cancelTabDrag, true);
+    if (!d) return;
+    if (!d.moving) return void (tabDrag = null);
+    const from = d.cells[d.from];
+    d.to = to;
+    d.landing = true;
+    d.dx = to > d.from ? d.cells[to].right - from.right : d.cells[to].left - from.left;
+    setTimeout(() => {
+      if (tabDrag !== d) return;
+      settling = true;
+      if (to !== d.from) reorderBar(d.from, to);
+      tabDrag = null;
+      requestAnimationFrame(() => requestAnimationFrame(() => (settling = false)));
+    }, moveMs ? 160 : 0);
+  }
+  const dropTab = () => tabDrag && !tabDrag.landing && landTab(tabDrag.to);
+  function cancelTabDrag(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !tabDrag?.moving || tabDrag.landing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    landTab(tabDrag.from);
+  }
+  function tabShift(i: number) {
+    const d = tabDrag;
+    if (!d?.moving) return 0;
+    return i === d.from ? d.dx : shiftOf(i, d.from, d.to, d.cells[d.from].width);
+  }
   const curAssets = $derived(assets[current] ?? []);
-  const sel = $derived(curAssets.find((a) => a.path === selPath) ?? curAssets[0]);
   const curTasks = $derived(tasks.folder === current ? tasks.list : []);
 
   function pollTasks() {
@@ -282,19 +338,12 @@
     pickAt = 0;
     placePicks();
   }
-  const ago = (t: number) => {
-    const s = Math.max(0, (now - t) / 1000);
-    if (s < 60) return 'just now';
-    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-    return s < 172800 ? 'yesterday' : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  };
+  const ago = (t: number) => agoAt(t, now);
   const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
   function dayOf(t: number) {
     const d = Math.floor(now / 86400000) - Math.floor(t / 86400000);
     return d <= 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toLowerCase();
   }
-  const bytes = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);
   const stateText = (f: { state?: string; at: number }) => (f.state === 'waiting' ? 'waiting on you' : f.state === 'running' ? 'running' : f.at ? ago(f.at) : '');
   const WAITING = /\(y\/n\)|\[y\/N\]|Do you want to|Allow .{1,80}\?|❯ 1\. Yes/i;
   const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '');
@@ -316,9 +365,16 @@
     focusNow();
   }
 
+  $effect(() => {
+    const [id, folder, turn] = [sid, current, sess[sid]?.state];
+    if (!id || !folder || turn === 'running') return;
+    invoke<Asset[]>('session_assets', { id }).then((list) => { if (sid === id) assets[folder] = list; }, () => {});
+  });
+
   let restored = $state(false);
   const KEEP = 'rume-tabs';
-  type Kept = { current: string; tabs: Record<string, string[]>; active: Record<string, string>; titles: Record<string, string>; last: Record<string, string> };
+  type Kept = { current: string; tabs: Record<string, string[]>; active: Record<string, string>; titles: Record<string, string>; last: Record<string, string>; chats?: Record<string, string>; combined?: string[] };
+  let chats = $state<Record<string, string>>({});
   $effect(() => {
     if (!restored) return;
     const live = (id: string) => !logs[id] && !readers[id];
@@ -328,14 +384,24 @@
       active: { ...active },
       titles: { ...titles },
       last: Object.fromEntries(Object.entries(sess).filter(([id]) => live(id)).map(([id, s]) => [id, s.last])),
+      chats: { ...chats },
+      combined: combinedOrder.filter(live),
     };
     localStorage.setItem(KEEP, JSON.stringify(kept));
   });
 
-  function restoreTabs() {
+  async function restoreTabs() {
     let k: Kept | null = null;
     try { k = JSON.parse(localStorage.getItem(KEEP) ?? 'null'); } catch { return false; }
     if (!k?.tabs) return false;
+    await Promise.all(Object.entries(k.chats ?? {}).map(async ([id, session]) => {
+      const [cmd, live] = await invoke<[string, number | null]>('resume_for', { session }).catch(() => ['', null]);
+      if (!cmd || live) return;
+      startWith[id] = `${cmd}\r`;
+      localStorage.removeItem(screenKey(id));
+    }));
+    const kept = new Set(Object.values(k.tabs).flat().map(screenKey));
+    for (const key of Object.keys(localStorage)) if (key.startsWith(screenKey('')) && !kept.has(key)) localStorage.removeItem(key);
     for (const [f, ids] of Object.entries(k.tabs)) {
       if (!folders.some((x) => x.path === f && !x.missing)) continue;
       tabs[f] = ids;
@@ -345,6 +411,7 @@
         if (k.last?.[id]) sess[id] = { last: k.last[id], at: 0, out: 0, state: 'idle', done: true };
       }
     }
+    combinedOrder = k.combined ?? [];
     if (!k.current || !tabs[k.current]) return false;
     select(k.current);
     return true;
@@ -356,10 +423,12 @@
   const naming: Record<string, ReturnType<typeof setInterval>> = {};
   const readName = async (id: string) => {
     const known = agentPid[id];
-    const r = await invoke<{ pid: number | null; agent: string | null; name: string | null }>('agent_name', { id, pid: known?.pid ?? null, agent: known?.agent ?? null })
-      .catch(() => ({ pid: null, agent: null, name: null }));
+    const r = await invoke<{ pid: number | null; agent: string | null; name: string | null; session: string | null }>('agent_name', { id, pid: known?.pid ?? null, agent: known?.agent ?? null })
+      .catch(() => ({ pid: null, agent: null, name: null, session: null }));
     if (r.pid && r.agent) agentPid[id] = { pid: r.pid, agent: r.agent };
     else delete agentPid[id];
+    if (r.session) chats[id] = r.session;
+    else if (!r.pid) delete chats[id];
     if (r.name) names[id] = r.name;
     return r;
   };
@@ -367,6 +436,7 @@
     clearInterval(naming[id]);
     delete names[id];
     delete agentPid[id];
+    delete chats[id];
     if (!on) return;
     let tries = 0;
     naming[id] = setInterval(async () => {
@@ -381,6 +451,7 @@
     active[folderOf(id)] = id;
     if (sess[id]?.state === 'waiting') sess[id].state = 'idle';
     select(folderOf(id));
+    requestAnimationFrame(() => document.querySelector('.tabcell.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   }
 
   function newTab() {
@@ -437,7 +508,7 @@
         { id: 'tab', text: 'New Tab Here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
         await PredefinedMenuItem.new({ item: 'Separator' }),
         { id: 'reveal', text: 'Show in Finder', accelerator: 'CmdOrCtrl+Alt+R', action: () => revealItemInDir(f.path) },
-        { id: 'copy', text: 'Copy Path', action: () => navigator.clipboard.writeText(f.path) },
+        { id: 'copy', text: 'Copy Path', action: () => copyText(f.path) },
         await PredefinedMenuItem.new({ item: 'Separator' }),
         { id: 'hide', text: 'Remove from Sidebar', accelerator: 'CmdOrCtrl+Alt+Backspace', enabled: f.name !== '~', action: () => hideFolder(f.path) },
       ],
@@ -459,6 +530,7 @@
     delete logs[id];
     delete readers[id];
     nameAgent(id, false);
+    localStorage.removeItem(screenKey(id));
     if (!tabs[f]) return;
     if (rest.length) {
       tabs[f] = rest;
@@ -669,6 +741,7 @@
   function onprompt(id: string) {
     const s = sess[id];
     if (s) { s.done = true; s.state = 'idle'; }
+    delete chats[id];
     const f = folders.find((x) => x.path === folderOf(id));
     if (f && !(tabs[f.path] ?? []).some((t) => sess[t] && !sess[t].done)) {
       f.harness = 'zsh';
@@ -791,7 +864,7 @@
       log: (v) => `log ${v ? 'shown' : 'hidden'}`,
       suggest_on_open: (v) => onOff(v, 'suggestions'),
       prompt_row: (v) => onOff(v, 'project row'),
-      ai: (v) => onOff(v, 'AI'),
+      combined_tabs: (v) => (v ? 'every session in one tab bar' : 'each project has its own tabs'),      ai: (v) => onOff(v, 'AI'),
       bg: (v) => (v ? `background is ${v}` : "theme's own background"),
       font: (v) => (v ? `font is ${v}` : "theme's own font"),
     };
@@ -899,7 +972,7 @@
     return u.act ? doAct(u.act) : { unsure: u.unsure };
   }
 
-  type Act = { kind: 'run'; value: { cmd: string; risky: boolean } } | { kind: 'open'; value: string } | { kind: 'move'; value: string } | { kind: 'ask'; value: string };
+  type Act = { kind: 'run'; value: { cmd: string; risky: boolean } } | { kind: 'open'; value: string } | { kind: 'move'; value: string } | { kind: 'ask'; value: string } | { kind: 'copy' } | { kind: 'clip'; value: string };
   type Understood = { id: string; act: Act | null; unsure: { id: string; say: string }[] };
 
   async function doAct(act: Act) {
@@ -916,6 +989,15 @@
       invoke('pty_write', { id: from, data: '/exit\r' });
       await resumeIn(act.value, chat[1]);
       return { done: `moved this chat to ${nameOf(act.value)}` };
+    }
+    if (act.kind === 'clip') {
+      const failed = await copyText(act.value).then(() => '', (e) => String(e));
+      return failed ? { say: failed } : { done: `copied ${act.value}` };
+    }
+    if (act.kind === 'copy') {
+      const lines = await invoke<number>('copy_last_block', { id: sid }).catch((e) => ({ error: String(e) }));
+      if (typeof lines !== 'number') return { say: lines.error };
+      return { done: `copied ${lines} line${lines === 1 ? '' : 's'}` };
     }
     return act.kind === 'ask' ? { say: act.value } : act.value;
   }
@@ -1125,7 +1207,7 @@
       }
       clearInterval(spinner);
       indexing = null;
-      if (!restoreTabs() && list[0]) select(list[0].path);
+      if (!(await restoreTabs()) && list[0]) select(list[0].path);
       restored = true;
 
       offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
@@ -1135,7 +1217,7 @@
       offs.push(await listen<string>('menu', ({ payload }) => {
         const t = payload.match(/^tab_(\d)$/);
         if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
-        else if (t) { const id = curTabs[+t[1] - 1]; if (id) show(id); }
+        else if (t) { const id = barTabs[+t[1] - 1]; if (id) show(id); }
         else MENU[payload]?.();
       }));
       offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
@@ -1164,10 +1246,6 @@
         sess[id] = { last: cmd, at: Date.now(), out: Date.now(), state: 'running' };
         const f = folders.find((x) => x.path === folder);
         if (f) { f.last = cmd; f.at = Date.now(); f.state = 'running'; f.harness = titles[id]; }
-      }));
-      offs.push(await listen<Asset>('asset', ({ payload: a }) => {
-        const rest = (assets[a.folder] ?? []).filter((x) => x.path !== a.path);
-        assets[a.folder] = [a, ...rest].slice(0, 80);
       }));
       offs.push(await listen<[string, string]>('icon', ({ payload: [id, icon] }) => {
         const f = folders.find((x) => x.path === id);
@@ -1270,7 +1348,7 @@
               </span>
             </button>
             {/if}
-            {#if (tabs[f.path]?.length ?? 0) > 1}
+            {#if !settings.combined_tabs && (tabs[f.path]?.length ?? 0) > 1}
               {#each tabs[f.path] as t, i (t)}
                 {@const s = sess[t]}
                 <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? `⌘${i + 1}` : undefined}>
@@ -1288,14 +1366,14 @@
     {/if}
 
     <main>
-      {#if curTabs.length > 1}
-        <div class="tabs" role="tablist">
-          {#each curTabs as t, i (t)}
-            <span class="tabcell" class:on={t === sid} class:lifted={t === dragTab} role="presentation" draggable="true"
-              ondragstart={(e) => { dragTab = t; e.dataTransfer?.setData('text/plain', ''); }}
-              ondragend={() => (dragTab = '')}
-              ondragover={(e) => { if (current && dragTab && dragTab !== t) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); moveTab(current, dragTab, t, e.clientX > r.left + r.width / 2); } }}>
-              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={i < 9 ? `⌘${i + 1}` : undefined}>{i + 1} {#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
+      {#if barTabs.length > 1}
+        <div class="tabs" class:settling role="tablist" style:--slide="{moveMs ? 160 : 0}ms">
+          {#each barTabs as t, i (t)}
+            {@const icon = settings.combined_tabs ? iconOf(t) : undefined}
+            <span class="tabcell" class:on={t === sid} class:lifted={tabDrag?.moving && tabDrag.from === i} class:landing={tabDrag?.landing && tabDrag.from === i} role="presentation"
+              style:transform={tabShift(i) ? `translateX(${tabShift(i)}px)` : undefined}
+              onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}>
+              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? `⌘${i + 1}  ` : ''}${nameOf(folderOf(t))}` : i < 9 ? `⌘${i + 1}` : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
               <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title="⌘W">×</button>
             </span>
           {/each}
@@ -1437,35 +1515,7 @@
         </div>
 
         {#if tab === 'files'}
-          {#if !curAssets.length}
-            <p class="dim">images, PDFs, video and audio made or dropped in {cur?.name ?? 'this folder'} show up here.</p>
-          {:else}
-            <div class="grid">
-              {#each curAssets as a (a.path)}
-                <button class="thumb" class:picked={sel?.path === a.path} onclick={() => { selPath = a.path; copied = false; }} aria-label={a.name}>
-                  <span class="pic">
-                    {#if a.kind === 'image'}<img src={src(a.path)} alt="" loading="lazy" />
-                    {:else if a.kind === 'video'}<video src={src(a.path)} muted preload="metadata"></video>
-                    {:else}<span class="ext dim">.{a.name.split('.').pop() ?? ''}</span>{/if}
-                  </span>
-                  <span class="clip tiny">{a.name}</span>
-                </button>
-              {/each}
-            </div>
-            {#if sel}
-              <div class="detail">
-                <b>{sel.name}</b>
-                <span class="dim">{bytes(sel.size)}, {ago(sel.at)}</span>
-                {#if sel.by}<span class="dim label">made by</span><span>› {sel.by}</span>{/if}
-                <span class="dim label">where</span><span class="clip">{sel.path.replace(current + '/', '')}</span>
-                <div class="actions">
-                  <button class="do main" onclick={() => invoke('open_file', { path: sel.path, reveal: false })}>open</button>
-                  <button class="do" onclick={() => invoke('open_file', { path: sel.path, reveal: true })}>finder</button>
-                  <button class="do" onclick={() => { navigator.clipboard.writeText(sel.path); copied = true; }}>{copied ? 'copied' : 'copy path'}</button>
-                </div>
-              </div>
-            {/if}
-          {/if}
+          <Files list={curAssets} folder={current} {now} bind:picked={selPath} />
         {:else}
           {#each curTasks as t (t.pid)}
             <div class="task">
@@ -1474,7 +1524,7 @@
               </button>
               <div class="taskinfo dim tiny">
                 {#each t.ports as p (p)}<button class="port" onclick={() => openUrl(`http://localhost:${p}`)}>localhost:{p}</button>{/each}
-                <span>{t.by ? `${t.by} in tab ${curTabs.indexOf(t.tab) + 1}` : `tab ${curTabs.indexOf(t.tab) + 1}`}</span>
+                <span>{t.by ? `${t.by} in tab ${barTabs.indexOf(t.tab) + 1}` : `tab ${barTabs.indexOf(t.tab) + 1}`}</span>
               </div>
             </div>
           {:else}<p class="dim">things running in {cur?.name ?? 'this folder'}, like npm run dev or a build, show up here.</p>{/each}
@@ -1508,7 +1558,7 @@
 {/if}
 
 {#if searching}
-  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
+  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
 {#snippet findbox()}
   <div class="findbar">
@@ -1605,14 +1655,18 @@
   .running { color: var(--ok); }
   .hint { margin: 8px 8px 0; line-height: 1.45; }
   main { flex: 1; min-width: min(calc(480px * var(--panel-zoom, 1)), 100%); display: flex; flex-direction: column; background: var(--term-g); }
-  .tabs { display: flex; height: 26px; flex-shrink: 0; border-bottom: 1px solid var(--line); }
-  .tabcell { display: flex; align-items: center; border-right: 1px solid var(--line); color: var(--dim); }
+  .tabs { display: flex; height: 26px; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabcell { display: flex; align-items: center; flex-shrink: 0; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
   .tabcell.on { background: var(--soft); color: var(--text); box-shadow: inset 0 -1px 0 var(--term-bg), inset 0 2px 0 var(--accent); }
   .tabcell button:first-child { padding: 0 6px 0 12px; height: 100%; }
   .tabname { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .tabcell:hover { color: var(--text); }
-  .tabcell.lifted { opacity: 0.5; }
-  .tabcell .x { width: 22px; height: 100%; text-align: center; opacity: 0.5; }
+  .tabcell { position: relative; transition: transform var(--slide) ease; touch-action: none; }
+  .tabcell.lifted { z-index: 1; transition: none; background: var(--soft); color: var(--text); box-shadow: 0 2px 10px rgb(0 0 0 / 0.35); cursor: grabbing; }
+  .tabcell.lifted button { cursor: grabbing; }
+  .tabcell.landing { transition: transform var(--slide) ease; }
+  .tabs.settling .tabcell { transition: none; }
+  .tabicon { width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; object-fit: cover; }  .tabcell .x { width: 22px; height: 100%; text-align: center; opacity: 0.5; }
   .tabcell .x:hover { opacity: 1; }
   .screen { position: relative; flex: 1; min-height: 0; }
   .screen.dropping { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -1634,7 +1688,6 @@
   .sessions button { display: grid; grid-template-columns: 2ch 1fr auto; gap: 1ch; width: 100%; padding-right: 1ch; text-align: left; font: inherit; color: inherit; }
   .sessions button:hover { background: color-mix(in srgb, var(--term-sel) 50%, transparent); }
   .sessions button.on { background: var(--term-sel); }
-  .actions { display: flex; gap: 1ch; flex-wrap: wrap; }
   .donebar { position: fixed; right: 16px; bottom: calc(34px * var(--panel-zoom, 1)); z-index: 70; zoom: var(--panel-zoom, 1); display: flex; align-items: center; gap: 10px; max-width: min(520px, 60vw); padding: 8px 10px 8px 12px; background: var(--side-g, var(--bg)); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 6px 24px var(--shade); }
   .donebar .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .donebar .ok { color: var(--ok); }
@@ -1690,15 +1743,6 @@
   .act { color: var(--dim); opacity: 0; }
   .entry:hover .act { opacity: 1; }
   .act:hover { color: var(--text); }
-  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .thumb { display: flex; flex-direction: column; gap: 4px; }
-  .pic { aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }
-  .thumb:hover .pic { box-shadow: 0 0 0 1px var(--dim), 0 1px 4px var(--shade); }
-  .thumb.picked .pic { box-shadow: 0 0 0 2px var(--accent), 0 1px 4px var(--shade); }
-  .pic img, .pic video { width: 100%; height: 100%; object-fit: cover; }
-  .detail { display: flex; flex-direction: column; gap: 2px; user-select: text; }
-  .label { margin-top: 6px; }
-  .detail .actions { margin-top: 8px; }
   .task { padding: 4px 0 6px; }
   .run { display: grid; grid-template-columns: 2ch 1fr auto 2ch; gap: 1ch; align-items: baseline; width: 100%; text-align: left; font: inherit; color: inherit; padding: 2px 4px; border-radius: 3px; }
   .run:hover { background: color-mix(in srgb, var(--term-sel) 50%, transparent); }

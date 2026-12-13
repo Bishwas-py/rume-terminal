@@ -1,0 +1,11 @@
+export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
+
+export const dropAt = (centers: number[], from: number, center: number) => centers.filter((c, i) => i !== from && c < center).length;
+
+export function shiftOf(i: number, from: number, to: number, width: number) {
+  if (from < to && i > from && i <= to) return -width;
+  if (to < from && i >= to && i < from) return width;
+  return 0;
+}
+
+export const moved = <T>(items: T[], from: number, to: number) => items.toSpliced(from, 1).toSpliced(to, 0, items[from]);

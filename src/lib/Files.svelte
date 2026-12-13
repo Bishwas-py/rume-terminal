@@ -1,0 +1,59 @@
+<script module lang="ts">
+  export type Asset = { folder: string; path: string; name: string; kind: string; size: number; at: number; by: string };
+</script>
+
+<script lang="ts">
+  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { copyText } from '$lib/copy.svelte';
+  import { ago, bytes } from '$lib/format';
+
+  let { list, folder, now, picked = $bindable('') }: { list: Asset[]; folder: string; now: number; picked?: string } = $props();
+  let copied = $state(false);
+  const sel = $derived(list.find((a) => a.path === picked) ?? list[0]);
+  const open = (path: string, reveal = false) => invoke('open_file', { path, reveal });
+  const src = (a: Asset) => `${convertFileSrc(a.path)}?v=${a.at}`;
+</script>
+
+{#if !list.length}
+  <p class="dim">images, PDFs, video and audio the agent in this tab makes show up here.</p>
+{:else}
+  <div class="grid">
+    {#each list as a (a.path)}
+      <button class="thumb" class:picked={sel?.path === a.path} onclick={() => { picked = a.path; copied = false; }} ondblclick={() => open(a.path)} aria-label={a.name}>
+        <span class="pic">
+          {#if a.kind === 'image'}<img src={src(a)} alt="" loading="lazy" />
+          {:else if a.kind === 'video'}<video src={src(a)} muted preload="metadata"></video>
+          {:else}<span class="dim">.{a.name.split('.').pop() ?? ''}</span>{/if}
+        </span>
+        <span class="clip tiny">{a.name}</span>
+      </button>
+    {/each}
+  </div>
+  {#if sel}
+    <div class="detail">
+      <b>{sel.name}</b>
+      <span class="dim">{bytes(sel.size)}, {ago(sel.at, now)}</span>
+      {#if sel.by}<span class="dim label">made by</span><span>› {sel.by}</span>{/if}
+      <span class="dim label">where</span><span class="clip">{sel.path.replace(folder + '/', '')}</span>
+      <div class="actions">
+        <button class="do main" onclick={() => open(sel.path)}>open</button>
+        <button class="do" onclick={() => open(sel.path, true)}>finder</button>
+        <button class="do" onclick={() => { copyText(sel.path); copied = true; }}>{copied ? 'copied' : 'copy path'}</button>
+      </div>
+    </div>
+  {/if}
+{/if}
+
+<style>
+  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
+  .tiny { font-size: 11px; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .thumb { display: flex; flex-direction: column; gap: 4px; }
+  .pic { aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }
+  .thumb:hover .pic { box-shadow: 0 0 0 1px var(--dim), 0 1px 4px var(--shade); }
+  .thumb.picked .pic { box-shadow: 0 0 0 2px var(--accent), 0 1px 4px var(--shade); }
+  .pic img, .pic video { width: 100%; height: 100%; object-fit: cover; }
+  .detail { display: flex; flex-direction: column; gap: 2px; user-select: text; }
+  .label { margin-top: 6px; }
+  .actions { display: flex; gap: 1ch; flex-wrap: wrap; margin-top: 8px; }
+</style>

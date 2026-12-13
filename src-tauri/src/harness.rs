@@ -1,4 +1,5 @@
 use crate::core::{self, Kept, Proc};
+use crate::transcript;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -102,6 +103,16 @@ pub fn with_sessions(home: &Path) -> impl Iterator<Item = &'static Harness> + '_
     ALL.iter().filter(move |h| h.store != Store::None && h.root(home).is_dir())
 }
 
+pub fn newest_each(all: impl IntoIterator<Item = (String, Kept)>) -> HashMap<String, Kept> {
+    let mut out: HashMap<String, Kept> = HashMap::new();
+    for (id, k) in all {
+        if out.get(&id).is_none_or(|have| k.at > have.at) {
+            out.insert(id, k);
+        }
+    }
+    out
+}
+
 pub fn saved_in(home: &Path, folder: &str, n: usize) -> Vec<Saved> {
     let mut all: Vec<Saved> = with_sessions(home).flat_map(|h| h.in_folder(home, folder, n)).collect();
     all.sort_by(|a, b| b.at.cmp(&a.at));
@@ -122,12 +133,22 @@ pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
     None
 }
 
+pub fn at_shell(procs: &[Proc], shell: u32) -> bool {
+    procs.iter().any(|p| p.pid == shell) && under(procs, shell).is_none()
+}
+
 pub struct Saved {
     pub id: String,
     pub file: PathBuf,
     pub title: Option<String>,
     pub name: String,
     pub at: u64,
+}
+
+fn filed_folder(path: &Path, tail: &str) -> Option<String> {
+    let head = transcript::head(path).unwrap_or_default();
+    let dir = path.parent()?.file_name()?.to_str()?;
+    transcript::cwd_filed_as(tail, dir).or_else(|| transcript::cwd_filed_as(&head, dir)).or_else(|| transcript::transcript_cwd(&head)).or_else(|| transcript::transcript_cwd(tail))
 }
 
 fn ms(t: SystemTime) -> u64 {
@@ -189,8 +210,8 @@ impl Harness {
         cache.retain(|p, (_, k)| k.harness != self.bin || files.iter().any(|(f, _)| f == p));
         files.into_iter().filter_map(|(path, at)| {
             if !cache.get(&path).is_some_and(|(seen, _)| *seen == at) {
-                let text = core::tail(&path).unwrap_or_default();
-                let kept = Kept { harness: self.bin.into(), title: core::session_title(&text), folder: core::head(&path).and_then(|h| core::transcript_cwd(&h)).or_else(|| core::transcript_cwd(&text)).unwrap_or_default(), at: ms(at), first: None };
+                let text = transcript::tail(&path).unwrap_or_default();
+                let kept = Kept { harness: self.bin.into(), title: transcript::session_title(&text), folder: filed_folder(&path, &text).unwrap_or_default(), at: ms(at), first: None };
                 cache.insert(path.clone(), (at, kept));
             }
             Some((path.file_stem()?.to_string_lossy().into_owned(), cache.get(&path)?.1.clone()))
@@ -211,15 +232,37 @@ impl Harness {
             .collect();
         files.sort_by(|a, b| b.0.cmp(&a.0));
         files.into_iter().take(n).filter_map(|(at, file)| {
-            let text = core::tail(&file)?;
-            Some(Saved { id: file.file_stem()?.to_string_lossy().into_owned(), title: core::session_title(&text), name: core::session_name(&text), at: ms(at), file })
+            let text = transcript::tail(&file)?;
+            Some(Saved { id: file.file_stem()?.to_string_lossy().into_owned(), title: transcript::session_title(&text), name: transcript::session_name(&text), at: ms(at), file })
         }).collect()
     }
 
+    fn live_file(&self, home: &Path, pid: u32) -> Option<String> {
+        std::fs::read_to_string(self.root(home).join(self.live?).join(format!("{pid}.json"))).ok()
+    }
+
     pub fn live_name(&self, home: &Path, pid: u32) -> Option<Option<String>> {
-        let dir = self.live?;
-        let json = std::fs::read_to_string(self.root(home).join(dir).join(format!("{pid}.json"))).ok()?;
-        Some(core::live_session_name(&json))
+        Some(transcript::live_session_name(&self.live_file(home, pid)?))
+    }
+
+    fn live_json(&self, home: &Path, pid: u32) -> Option<serde_json::Value> {
+        serde_json::from_str(&self.live_file(home, pid)?).ok()
+    }
+
+    pub fn live_session(&self, home: &Path, pid: u32) -> Option<String> {
+        self.live_json(home, pid)?["sessionId"].as_str().map(String::from)
+    }
+
+    pub fn live_started(&self, home: &Path, pid: u32) -> Option<u64> {
+        self.live_json(home, pid)?["startedAt"].as_u64()
+    }
+
+    pub fn live_transcript(&self, home: &Path, pid: u32) -> Option<String> {
+        let Store::Transcripts(store) = &self.store else { return None };
+        let file = format!("{}.jsonl", self.live_session(home, pid)?);
+        let path = std::fs::read_dir(self.root(home).join(store)).ok()?.flatten().map(|d| d.path().join(&file))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max()?.1;
+        transcript::tail(&path)
     }
 
     pub fn live_pid(&self, home: &Path, session: &str) -> Option<u32> {
@@ -294,6 +337,16 @@ mod tests {
     }
 
     #[test]
+    fn a_session_copied_to_another_folder_counts_once_at_its_newest_copy() {
+        let k = |folder: &str, at: u64| Kept { harness: "claude".into(), title: None, folder: folder.into(), at, first: None };
+        let all = newest_each(vec![("s1".into(), k("/p/alpha", 90)), ("s1".into(), k("/home", 10)), ("s2".into(), k("/p/beta", 5))]);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all["s1"].folder, "/p/alpha");
+        let all = newest_each(vec![("s1".into(), k("/home", 10)), ("s1".into(), k("/p/alpha", 90))]);
+        assert_eq!(all["s1"].folder, "/p/alpha");
+    }
+
+    #[test]
     fn the_agent_running_in_a_tab_is_found_by_name_under_its_shell() {
         let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, secs: 1, cmd: cmd.into() };
         let procs = [p(10, 1, "-zsh"), p(11, 10, "/opt/bin/codex --full-auto"), p(20, 1, "-zsh"), p(21, 20, "node /usr/lib/node_modules/claude"), p(22, 21, "rg x")];
@@ -301,5 +354,27 @@ mod tests {
         assert_eq!(under(&procs, 20).map(|(h, pid)| (h.bin, pid)), Some(("claude", 21)));
         assert!(under(&procs, 1).is_some_and(|(_, pid)| pid == 11 || pid == 21));
         assert!(under(&[p(30, 1, "-zsh"), p(31, 30, "vim")], 30).is_none());
+    }
+
+    #[test]
+    fn a_line_counts_as_typed_at_the_shell_only_when_the_shell_is_seen_with_no_agent_under_it() {
+        let p = |pid: u32, ppid: u32, cmd: &str| Proc { pid, ppid, secs: 1, cmd: cmd.into() };
+        assert!(at_shell(&[p(30, 1, "-zsh"), p(31, 30, "vim")], 30));
+        assert!(!at_shell(&[p(20, 1, "-zsh"), p(21, 20, "claude --resume x")], 20));
+        assert!(!at_shell(&[], 20));
+        assert!(!at_shell(&[p(40, 1, "-zsh")], 20));
+    }
+
+    #[test]
+    fn a_running_agent_says_which_session_it_is_from_its_live_file() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = named("claude").unwrap();
+        let live = home.path().join(".claude/sessions");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("42.json"), r#"{"pid":42,"sessionId":"abc-123","name":"beta work"}"#).unwrap();
+        assert_eq!(claude.live_session(home.path(), 42).as_deref(), Some("abc-123"));
+        assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta work".into())));
+        assert_eq!(claude.live_session(home.path(), 7), None);
+        assert!(ALL.iter().filter(|h| h.live.is_none()).all(|h| h.live_session(home.path(), 42).is_none()));
     }
 }

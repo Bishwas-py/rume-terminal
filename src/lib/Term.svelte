@@ -1,11 +1,17 @@
+<script module lang="ts">
+  export const screenKey = (id: string) => `rume-screen-${id}`;
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { SerializeAddon } from '@xterm/addon-serialize';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { Terminal, type IDecoration, type IMarker } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import { SearchAddon } from '@xterm/addon-search';
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { wheelLines, wheelReport } from '$lib/wheel';
+  import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/shape';  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
@@ -86,8 +92,21 @@
         done(links.length ? links : undefined);
       },
     });
+    const keep = new SerializeAddon();
+    term.loadAddon(keep);
     term.open(el);
-    const send = (data: string) => invoke('pty_write', { id, data }).catch(() => {});
+    const saved = localStorage.getItem(screenKey(id));
+    if (saved) term.write(`${saved}\r\n`);
+    let changed = false;
+    term.onWriteParsed(() => (changed = true));
+    const save = () => {
+      if (!changed) return;
+      changed = false;
+      try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300 })); } catch {}
+    };
+    const saver = setInterval(save, 3000);
+    window.addEventListener('pagehide', save);
+    const send =(data: string) => invoke('pty_write', { id, data }).catch(() => {});
     el.addEventListener('webkitmouseforcedown', (e) => {
       const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!screen?.height) return;
@@ -129,15 +148,20 @@
       }
       return !e.metaKey && !(e.ctrlKey && e.key === 'Tab');
     });
-    const size = () => {
-      if (!el.offsetWidth) return;
-      fit.fit();
-      onsize(id, term.cols, term.rows);
-      invoke('pty_resize', { id, cols: term.cols, rows: term.rows }).catch(() => {});
-    };
+    const size = resizer(
+      () => {
+        const d = el.offsetWidth ? fit.proposeDimensions() : undefined;
+        return d && d.cols > 0 && d.rows > 0 ? d : undefined;
+      },
+      (cols, rows) => {
+        term.resize(cols, rows);
+        onsize(id, cols, rows);
+        invoke('pty_resize', { id, cols, rows }).catch(() => {});
+      },
+    );
     const onScheme = () => requestAnimationFrame(() => {
       Object.assign(term.options, css());
-      requestAnimationFrame(size);
+      size();
     });
     dark.addEventListener('change', onScheme);
     window.addEventListener('rume-theme', onScheme);
@@ -266,8 +290,10 @@
 
     return () => {
       ro.disconnect();
+      clearInterval(saver);
+      window.removeEventListener('pagehide', save);
       dark.removeEventListener('change', onScheme);
-      window.removeEventListener('burrow-theme', onScheme);
+      window.removeEventListener('rume-theme', onScheme);
       register(id, null);
       term.dispose();
     };

@@ -128,6 +128,7 @@ impl Matcher {
             asks: bool,
             #[serde(default)]
             needs: String,
+            say: Option<String>,
             examples: Vec<String>,
         }
         let raw: Vec<Raw> = serde_json::from_str(json).unwrap_or_default();
@@ -144,7 +145,7 @@ impl Matcher {
         let idf: HashMap<String, f64> = df.into_iter().map(|(k, d)| (k, (1.0 + n / d).ln())).collect();
         let docs = feats.into_iter().map(|(i, f)| (i, weigh(f, &idf))).collect();
         Matcher { ids: raw.iter().map(|r| r.id.clone()).collect(), asks: raw.iter().map(|r| r.asks).collect(),
-            says: raw.iter().map(|r| r.examples.iter().find(|e| e.split_whitespace().count() >= 3).or(r.examples.first()).cloned().unwrap_or_default()).collect(),
+            says: raw.iter().map(|r| r.say.as_ref().or(r.examples.iter().find(|e| e.split_whitespace().count() >= 3)).or(r.examples.first()).cloned().unwrap_or_default()).collect(),
             needs: raw.iter().map(|r| r.needs.clone()).collect(), docs, idf, vocab }
     }
 
@@ -192,6 +193,25 @@ impl Matcher {
     }
 }
 
+const UNSURE: &str = "not sure how to do that";
+
+#[derive(Default, Clone, Copy)]
+pub struct Needs {
+    pub git: bool,
+    pub ports: bool,
+    pub apps: bool,
+    pub tools: bool,
+}
+
+pub fn needs(id: &str) -> Needs {
+    Needs {
+        git: id.starts_with("git."),
+        ports: id == "web.local",
+        apps: matches!(id, "sys.app_open" | "sys.app_quit" | "project.editor"),
+        tools: id.starts_with("project."),
+    }
+}
+
 #[derive(Default)]
 pub struct Here {
     pub folder: String,
@@ -216,6 +236,8 @@ pub enum Act {
     Open(String),
     Move(String),
     Ask(String),
+    Copy,
+    Clip(String),
 }
 
 fn ask(say: impl Into<String>) -> Act {
@@ -370,7 +392,7 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
         "project.finder" => run("open ."),
         "project.open" => project_named(&ts, &h.projects).map_or_else(|| ask("which project? none of yours matched"), Act::Open),
         "session.move" => project_named(&ts, &h.projects).map_or_else(|| ask("move it to which project? none of yours matched"), Act::Move),
-        "project.path" => run("pwd | tr -d '\\n' | pbcopy && pwd"),
+        "project.path" => if h.folder.is_empty() { ask("no session is open, so there's no path to copy") } else { Act::Clip(h.folder.clone()) },
         "project.size" => run("du -sh ."),
         "web.local" => {
             let browser = BROWSERS.iter().find(|(k, _)| ts.iter().any(|t| t == k)).map(|(_, a)| *a);
@@ -384,6 +406,7 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
                 (None, None, None) => ask("nothing is serving from this folder yet, start it first"),
             }
         }
+        "term.copy_block" => Act::Copy,
         "web.url" => url_in(text).or_else(|| h.seen.last().cloned()).map_or_else(|| ask("which link?"), |u| run(format!("open {}", quoted(&u)))),
         "web.search" => {
             let lead = ["google", "search", "look", "up", "for", "the", "web", "online", "it"];
@@ -407,7 +430,7 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
         }
         "files.list" => run("ls -la"),
         "files.recent" => run("find . -type f -mtime -2 -not -path '*/.git/*' -not -path '*/node_modules/*' | head -30"),
-        _ => ask("not sure how to do that"),
+        _ => ask(UNSURE),
     }
 }
 
@@ -573,7 +596,11 @@ mod tests {
         ("open my current local url in chrome", "web.local"),
         ("open localhost in safari", "web.local"),
         ("show the dev server in the browser", "web.local"),
+        ("open preview", "web.local"),
+        ("preview it", "web.local"),
         ("open https://news.ycombinator.com", "web.url"),
+        ("copy the code block it just gave me", "term.copy_block"),
+        ("copy the full path of this folder", "project.path"),
         ("google how to exit vim", "web.search"),
         ("what's running on port 3000", "sys.port_who"),
         ("who is using port 8080", "sys.port_who"),
@@ -617,6 +644,7 @@ mod tests {
         let m = matcher();
         let says = m.phrases();
         assert!(says.len() >= 20, "only {} phrases", says.len());
+        assert!(says.contains(&("web.local".into(), "open preview".into())));
         for (id, say) in says {
             assert_eq!(m.pick(&say).map(|r| r.id).ok().as_deref(), Some(id.as_str()), "{say}");
         }
@@ -711,6 +739,67 @@ mod tests {
         assert_eq!(cmd(resolve("web.local", "open localhost 8080", &h)), "open http://localhost:8080");
         assert_eq!(cmd(resolve("web.url", "open that link", &h)), "open \"file:///Users/me/work/out/a.html\"");
         assert_eq!(cmd(resolve("web.url", "open example.org", &h)), "open \"https://example.org\"");
+    }
+
+    fn full() -> Here {
+        Here {
+            folder: "/home/me/beta-tool".into(),
+            git: true,
+            repo: true,
+            branch: "feature".into(),
+            upstream: true,
+            remote: "git@github.com:acme/beta-tool.git".into(),
+            dirty: vec!["src/a.rs".into()],
+            branches: vec!["main".into(), "feature".into()],
+            tools: [("run", "bun run dev"), ("build", "bun run build"), ("test", "bun test"), ("install", "bun install"), ("lint", "bunx eslint .")]
+                .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ports: vec![5173],
+            seen: vec!["http://localhost:5173/".into()],
+            apps: vec!["Safari".into(), "Visual Studio Code".into(), "Spotify".into()],
+            projects: vec!["/home/me/beta-tool".into(), "/home/me/acme".into()],
+        }
+    }
+
+    fn every_example() -> Vec<(String, String)> {
+        let all: Vec<serde_json::Value> = serde_json::from_str(include_str!("../intents.json")).unwrap();
+        all.iter().flat_map(|i| {
+            let id = i["id"].as_str().unwrap().to_string();
+            i["examples"].as_array().unwrap().iter().filter_map(|e| e.as_str()).map(move |e| (id.clone(), e.to_string())).collect::<Vec<_>>()
+        }).collect()
+    }
+
+    #[test]
+    fn every_command_in_the_phrase_list_has_a_way_to_resolve() {
+        for (id, ex) in every_example() {
+            assert_ne!(resolve(&id, &ex, &full()), Act::Ask(UNSURE.into()), "{id} has phrases but resolve doesn't know it");
+        }
+        assert_eq!(resolve("nothing.here", "do a thing", &full()), Act::Ask(UNSURE.into()));
+    }
+
+    #[test]
+    fn every_command_resolves_the_same_with_only_the_facts_it_needs() {
+        let all: Vec<serde_json::Value> = serde_json::from_str(include_str!("../intents.json")).unwrap();
+        for i in &all {
+            let id = i["id"].as_str().unwrap();
+            let n = needs(id);
+            for (ex, seen) in i["examples"].as_array().unwrap().iter().filter_map(|e| e.as_str()).flat_map(|e| [(e, true), (e, false)]) {
+                let fresh = || { let mut h = full(); if !seen { h.seen.clear(); } h };
+                let f = fresh();
+                let mut only = fresh();
+                if !n.git { (only.git, only.repo, only.branch, only.upstream, only.remote, only.dirty, only.branches) = Default::default(); }
+                if !n.ports { only.ports.clear(); }
+                if !n.apps { only.apps.clear(); }
+                if !n.tools { only.tools.clear(); }
+                assert_eq!(resolve(id, ex, &only), resolve(id, ex, &f), "{id}: {ex}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_path_is_copied_only_from_an_open_session() {
+        let h = Here { folder: "/home/me/beta-tool".into(), ..Here::default() };
+        assert_eq!(resolve("project.path", "copy the path", &h), Act::Clip("/home/me/beta-tool".into()));
+        assert!(matches!(resolve("project.path", "copy the path", &Here::default()), Act::Ask(_)));
     }
 
     #[test]

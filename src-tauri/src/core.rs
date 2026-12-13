@@ -45,10 +45,6 @@ pub fn recent_sessions(kept: &HashMap<String, Kept>, n: usize) -> Vec<(String, S
     all
 }
 
-pub fn transcript_cwd(jsonl: &str) -> Option<String> {
-    jsonl.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?["cwd"].as_str().map(String::from))
-}
-
 pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &str, n: usize) -> Vec<SessionHit> {
     let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::harness::is_agent(w)).collect();
     if q.is_empty() {
@@ -89,25 +85,7 @@ pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &st
 
 const SESSION_WORDS: &[&str] = &["session", "sessions", "chat", "chats", "conversation", "project"];
 
-// ponytail: reads the last 256 KB of a transcript, where agents keep re-appending titles; a session whose titles sit only earlier falls back to its last prompt.
-pub fn tail(path: &Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(256 * 1024))).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-pub fn head(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut buf = Vec::new();
-    std::fs::File::open(path).ok()?.take(64 * 1024).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn one_line(s: &str) -> String {
+pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -331,10 +309,9 @@ pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Eve
                 known.iter().find(|k| name.is_some() && k.file_name() == name).cloned()
             };
             let next = match t {
-                "" | "~" => Some(home.to_path_buf()),
+                "" => Some(home.to_path_buf()),
                 "-" => prev.clone(),
-                t if t.starts_with("~/") => Some(home.join(&t[2..])),
-                t if t.starts_with('/') => Some(PathBuf::from(t)),
+                t if t == "~" || t.starts_with("~/") || t.starts_with('/') => Some(expand(t, home)),
                 t => cwd.iter().chain([&home.to_path_buf()]).map(|c| normalize(&c.join(t))).find(|p| p.is_dir()).or_else(by_name),
             };
             prev = cwd.take();
@@ -730,35 +707,6 @@ pub fn usual_folders(prompts: &[Prompt], now: u64, take: usize) -> Vec<String> {
     count.into_iter().take(take).map(|(f, _)| f).collect()
 }
 
-fn session_names(jsonl: &str) -> [Option<String>; 3] {
-    let mut out = [None, None, None];
-    for line in jsonl.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        match v["type"].as_str() {
-            Some("custom-title") => out[0] = v["customTitle"].as_str().map(one_line),
-            Some("ai-title") => out[1] = v["aiTitle"].as_str().map(one_line),
-            Some("last-prompt") => out[2] = v["lastPrompt"].as_str().map(one_line),
-            _ => {}
-        }
-    }
-    out
-}
-
-pub fn session_title(jsonl: &str) -> Option<String> {
-    let [mine, ai, _] = session_names(jsonl);
-    mine.or(ai)
-}
-
-pub fn live_session_name(json: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    Some(one_line(v["name"].as_str()?)).filter(|n| !n.is_empty())
-}
-
-pub fn session_name(jsonl: &str) -> String {
-    let [mine, ai, ask] = session_names(jsonl);
-    mine.or(ai).or(ask).unwrap_or_default()
-}
-
 pub fn category(dir: &Path) -> &'static str {
     let has = |f: &str| dir.join(f).exists();
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
@@ -980,6 +928,40 @@ pub fn kind_of(path: &Path) -> &'static str {
     }
 }
 
+pub fn expand(p: &str, home: &Path) -> PathBuf {
+    match p.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(p),
+    }
+}
+
+pub fn real_links(mut seen: Vec<String>, home: &Path) -> Vec<String> {
+    seen.retain(|l| l.contains("://") || expand(l, home).exists());
+    seen
+}
+
+pub struct Recent<T> {
+    at: Option<std::time::Instant>,
+    value: Option<T>,
+}
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Recent { at: None, value: None }
+    }
+}
+
+impl<T> Recent<T> {
+    pub fn get(&mut self, now: std::time::Instant, ttl: std::time::Duration, make: impl FnOnce() -> T) -> &T {
+        if self.at.is_none_or(|at| now.duration_since(at) >= ttl) {
+            self.value = Some(make());
+            self.at = Some(now);
+        }
+        self.value.as_ref().unwrap()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proc {
     pub pid: u32,
@@ -1147,22 +1129,6 @@ pub fn move_old_data(old: &Path, new: &Path) -> bool {
         return false;
     }
     new.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::rename(old, new).is_ok()
-}
-
-const SOURCE_DIRS: &[&str] = &[
-    "static", "public", "src", "assets", "app", "lib", "res", "resources", "icons", "components", "templates",
-    "build", "dist", "out", "coverage", "vendor",
-];
-
-pub fn is_asset(path: &Path, root: &Path) -> bool {
-    let media = matches!(kind_of(path), "image" | "video" | "audio" | "doc");
-    let svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    let inside = path.strip_prefix(root).unwrap_or(Path::new(""));
-    let in_source = inside.parent().into_iter().flat_map(|p| p.components()).any(|c| {
-        let c = c.as_os_str().to_string_lossy().to_lowercase();
-        SOURCE_DIRS.contains(&c.as_str()) || c.ends_with(".xcassets")
-    });
-    media && !svg && !in_source
 }
 
 const UNKNOWN: char = '\u{0}';
@@ -1535,18 +1501,39 @@ not json at all
         let gone: HashMap<String, Kept> = [("s3".to_string(), k(None, "/p/site", 41))].into_iter().collect();
         assert_eq!(session_hits(&prompts, &gone, "dashboard", 5).into_iter().map(|h| h.session).collect::<Vec<_>>(), ["s3"]);
         assert!(session_hits(&prompts, &kept, "the session", 5).is_empty());
-        assert_eq!(transcript_cwd("{\"type\":\"user\",\"cwd\":\"/p/a\"}\n{\"type\":\"ai-title\"}\nnot json").as_deref(), Some("/p/a"));
-        assert_eq!(transcript_cwd("{\"partial line\n{\"cwd\":\"/p/a\"}\n{\"cwd\":\"/p/a/src\"}").as_deref(), Some("/p/a"));
     }
 
+    #[test]
+    fn a_shown_path_counts_as_a_link_only_when_the_file_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join("page.html"), "x").unwrap();
+        let real = home.path().join("page.html").to_string_lossy().into_owned();
+        let seen: Vec<String> = ["http://127.0.0.1:4131/", "/assets/suja.jpg", "~/page.html", real.as_str(), "file:///tmp/a.html", "~/gone.png"].map(String::from).into();
+        assert_eq!(real_links(seen, home.path()), ["http://127.0.0.1:4131/", "~/page.html", real.as_str(), "file:///tmp/a.html"]);
+    }
 
     #[test]
-    fn a_running_sessions_name_comes_from_its_live_file() {
-        assert_eq!(live_session_name(r#"{"pid":1,"name":"rumeproject","nameSource":"user"}"#).as_deref(), Some("rumeproject"));
-        assert_eq!(live_session_name(r#"{"pid":1,"name":"  Rume project Windows migration ","nameSource":"auto"}"#).as_deref(), Some("Rume project Windows migration"));
-        assert_eq!(live_session_name(r#"{"pid":1,"name":""}"#), None);
-        assert_eq!(live_session_name(r#"{"pid":1}"#), None);
-        assert_eq!(live_session_name("not json"), None);
+    fn a_tilde_path_expands_to_home_and_others_stay() {
+        let home = Path::new("/home/me");
+        assert_eq!(expand("~/beta/a.png", home), PathBuf::from("/home/me/beta/a.png"));
+        assert_eq!(expand("~", home), PathBuf::from("/home/me"));
+        assert_eq!(expand("/p/a.png", home), PathBuf::from("/p/a.png"));
+        assert_eq!(expand("~other/a", home), PathBuf::from("~other/a"));
+    }
+
+    #[test]
+    fn a_recent_value_is_reused_until_it_goes_stale() {
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        let mut made = 0;
+        let mut cache = Recent::default();
+        let mut get = |at| *cache.get(at, std::time::Duration::from_millis(1000), || { made += 1; made });
+        assert_eq!(get(ms(0)), 1);
+        assert_eq!(get(ms(400)), 1);
+        assert_eq!(get(ms(999)), 1);
+        assert_eq!(get(ms(1000)), 2);
+        assert_eq!(get(ms(1500)), 2);
+        assert_eq!(*cache.get(ms(1500), std::time::Duration::ZERO, || 9), 9, "age zero always reads fresh");
     }
 
     #[test]
@@ -1842,19 +1829,6 @@ not json at all
         assert_eq!(usual_folders(&prompts, now, 1), vec!["/a"]);
     }
 
-    #[test]
-    fn session_name_prefers_the_users_own_then_claudes() {
-        let ai = r#"{"type":"ai-title","aiTitle":"Rume macOS app icon"}"#;
-        let mine = r#"{"type":"custom-title","customTitle":"icon work"}"#;
-        let ask = r#"{"type":"last-prompt","lastPrompt":"make it   full plz"}"#;
-        assert_eq!(session_name(&format!("{ask}\n{ai}")), "Rume macOS app icon");
-        assert_eq!(session_name(&format!("{mine}\n{ai}\n{ask}")), "icon work");
-        assert_eq!(session_name(ask), "make it full plz");
-        assert_eq!(session_name("not json\n"), "");
-        assert_eq!(session_title(&format!("{ask}\n{ai}")).as_deref(), Some("Rume macOS app icon"));
-        assert_eq!(session_title(ask), None);
-    }
-
 
     #[test]
     fn claude_keeps_sessions_under_the_dashed_path() {
@@ -2055,16 +2029,6 @@ not json at all
         assert_eq!(kind_of(Path::new("a.pdf")), "doc");
         assert_eq!(kind_of(Path::new("a.rs")), "code");
         assert_eq!(kind_of(Path::new("Makefile")), "file");
-        let root = Path::new("/p/site");
-        for yes in ["shot.png", "screenshots/render.webp", "demo.mov", "voice.mp3", "brief.pdf", "deck.pptx", "sheet.xlsx", "spec.docx", "/tmp/x.png"] {
-            assert!(is_asset(&root.join(yes), root), "{yes} is an asset");
-        }
-        for no in ["app.css", "Search.svelte", "lib.rs", "README.md", "notes.txt", "data.json", "index.html", "rows.csv", "Makefile",
-            "logo.svg", "static/images/mark.png", "public/og.jpg", "src/assets/hero.webp", "icons/icon.png", "app/Assets.xcassets/a.png",
-            "build/favicon.png", "dist/logo.png", "out/og.png", "coverage/badge.svg", "vendor/x.png", "web/build/a.png"] {
-            assert!(!is_asset(&root.join(no), root), "{no} is a project file");
-        }
-        assert!(is_asset(Path::new("/Users/me/src/site/shot.png"), Path::new("/Users/me/src/site")), "parent folders of the project do not count");
     }
 
     #[test]
