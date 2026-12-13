@@ -1439,6 +1439,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // runs the zsh hook
     fn shell_hook_reads_branch_without_git() {
         let d = std::env::temp_dir().join(format!("rume-hook-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -1478,6 +1479,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // fakes an agent with a shell script
     fn a_harness_counts_only_when_it_answers_in_time() {
         let t = std::time::Duration::from_secs(2);
         assert!(answers(Path::new("/bin/cat"), &[], "ok", t));

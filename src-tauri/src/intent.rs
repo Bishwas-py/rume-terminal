@@ -383,7 +383,6 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
             named.or_else(|| EDITORS.iter().map(|(_, a)| a.to_string()).find(|a| h.apps.contains(a))).map_or_else(|| ask(format!("no code editor found on this {}", machine(h.win))), |a| run(open_app(h.win, &a, Some("."))))
         }
         "project.finder" | "sys.ip" | "sys.battery" | "sys.processes" => run(plain(h.win, id)),
-        "project.path" => run("pwd | tr -d '\\n' | pbcopy && pwd"),
         "project.open" => project_named(&ts, &h.projects).map_or_else(|| ask("which project? none of yours matched"), Act::Open),
         "session.move" => project_named(&ts, &h.projects).map_or_else(|| ask("move it to which project? none of yours matched"), Act::Move),
         "project.path" => if h.folder.is_empty() { ask("no session is open, so there's no path to copy") } else { Act::Clip(h.folder.clone()) },
@@ -740,6 +739,7 @@ mod tests {
 
     fn full() -> Here {
         Here {
+            win: false,
             folder: "/home/me/beta-tool".into(),
             git: true,
             repo: true,

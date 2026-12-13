@@ -153,7 +153,7 @@ mod tests {
             call(r#"{"file_path":"/p/beta/shots/a.webp"}"#),
             "{\"partial".into(),
         ].concat();
-        assert_eq!(written_paths(&jsonl), vec!["/p/beta/shots/a.webp", "/p/beta/media/b.webp"]);
+        assert_eq!(written_paths(&jsonl), ["/p/beta/shots/a.webp", "/p/beta/media/b.webp"].map(crate::os::slash));
     }
 
     #[test]

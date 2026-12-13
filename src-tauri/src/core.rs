@@ -1505,10 +1505,10 @@ not json at all
     fn history_gives_folders_newest_first_with_last_real_prompt() {
         let (folders, _) = parse_history(HISTORY);
         assert_eq!(folders.len(), 2);
-        assert_eq!(folders[0].path, "/p/pact-racers");
+        assert_eq!(folders[0].path, crate::os::slash("/p/pact-racers"));
         assert_eq!(folders[0].last, "add multiplayer sync");
         assert_eq!(folders[0].at, 4000);
-        assert_eq!(folders[1].path, "/p/site");
+        assert_eq!(folders[1].path, crate::os::slash("/p/site"));
         assert_eq!(folders[1].last, "fix the favicon please");
     }
 
@@ -1665,7 +1665,7 @@ not json at all
             &home,
             &known,
         );
-        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let s = |p: &Path| crate::os::slash(p.to_string_lossy().trim_start_matches(r"\\?\"));
         let got: Vec<(String, &str)> = e.iter().map(|e| (e.folder.clone(), e.cmd.as_deref().unwrap())).collect();
         assert_eq!(
             got,
@@ -1686,7 +1686,7 @@ not json at all
         let d = tempfile::tempdir().unwrap();
         let a = d.path().to_string_lossy().into_owned();
         let e = replay(&[(1, format!("cd {a}")), (2, "make".into()), (2 + 3_600_000, "make".into())], Path::new("/u"), &[]);
-        assert_eq!(e[0].folder, a);
+        assert_eq!(e[0].folder, crate::os::slash(&a));
         assert_eq!(e[1].folder, "");
     }
 
@@ -1904,13 +1904,13 @@ not json at all
     #[test]
     fn printed_paths_come_out_of_terminal_text() {
         let out = "\x1b[34m/private/tmp/s/tiny.png\x1b[0m\r\nsaved to `~/Desktop/cut.webp`. and (/a/b/notes.md), not /usr/bin or 3/4";
-        assert_eq!(printed_paths(out), vec!["/private/tmp/s/tiny.png", "~/Desktop/cut.webp", "/a/b/notes.md"]);
+        assert_eq!(printed_paths(out), ["/private/tmp/s/tiny.png", "~/Desktop/cut.webp", "/a/b/notes.md"].map(crate::os::slash));
     }
 
     #[test]
     fn shared_parents_of_recent_projects_are_root_candidates() {
         let recent = ["/u/code/a", "/u/work/x", "/u/code/b", "/u/code/c", "/u/work/y", "/u/notes"];
-        assert_eq!(shared_parents(&recent), vec!["/u/code", "/u/work"]);
+        assert_eq!(shared_parents(&recent), ["/u/code", "/u/work"].map(crate::os::slash));
         assert!(shared_parents(&["/u/one/a", "/u/two/b"]).is_empty());
     }
 
