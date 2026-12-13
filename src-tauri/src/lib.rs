@@ -549,6 +549,25 @@ fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, Str
 }
 
 #[tauri::command]
+fn dropped_paths() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPasteboard, NSPasteboardNameDrag};
+        use objc2_foundation::{NSArray, NSURL};
+        let pb = NSPasteboard::pasteboardWithName(NSPasteboardNameDrag);
+        let Some(items) = pb.readObjectsForClasses_options(&NSArray::from_slice(&[NSURL::class()]), None) else { return Vec::new() };
+        items
+            .iter()
+            .filter_map(|i| i.downcast_ref::<NSURL>().filter(|u| u.isFileURL()).and_then(|u| u.filePathURL()).and_then(|u| u.path()))
+            .map(|p| p.to_string())
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+#[tauri::command]
 fn copy_image(path: String) -> Result<(), String> {
     const SCRIPT: &str = r#"use framework "AppKit"
 on run argv
@@ -1346,7 +1365,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {

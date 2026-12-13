@@ -1,6 +1,13 @@
 // @ts-nocheck
 import { expect, test } from 'bun:test';
-import { ago, bytes, shellPath } from './format';
+import { ago, bytes, droppedText, shellPath } from './format';
+
+test('a drop from another app types its paths, or else its link or text', () => {
+  expect(droppedText(['/Users/sam/a.png', '/Users/sam/My Files'], 'https://x', 'x')).toBe('/Users/sam/a.png /Users/sam/My\\ Files ');
+  expect(droppedText([], '# comment\r\nhttps://example.com/cat.png\r\n', 'cat')).toBe('https://example.com/cat.png');
+  expect(droppedText([], '', '# a heading\nsome selected words')).toBe('# a heading\nsome selected words');
+  expect(droppedText([], '', '  ')).toBe('');
+});
 
 test('a dropped path is escaped the way a shell reads it back', () => {
   expect(shellPath('/Users/sam/Projects/alpha/banner.png')).toBe('/Users/sam/Projects/alpha/banner.png');
