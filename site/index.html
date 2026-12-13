@@ -33,6 +33,9 @@
   .btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 24px; border-radius: 999px; font-weight: 600; font-size: 17px; text-decoration: none; background: var(--ink); color: var(--ground); transition: transform .2s; }
   .btn svg { width: 17px; height: 17px; }
   .btn:hover { transform: translateY(-1px); }
+  .btn.busy { justify-content: center; cursor: progress; }
+  .btn .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .9; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   nav .btn { padding: 8px 18px; font-size: 15px; }
 
   .hero { padding: 90px 0 0; }
@@ -203,6 +206,16 @@
 
 <script>
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  document.querySelectorAll('a[href$=".dmg"]').forEach((a) => a.addEventListener('click', () => {
+    if (a.classList.contains('busy')) return;
+    const was = a.innerHTML;
+    a.style.minWidth = `${a.offsetWidth}px`;
+    a.classList.add('busy');
+    a.innerHTML = '<span class="spin" aria-hidden="true"></span>Downloading';
+    setTimeout(() => { a.innerHTML = 'Check your Downloads'; }, 4000);
+    setTimeout(() => { a.innerHTML = was; a.classList.remove('busy'); a.style.minWidth = ''; }, 7500);
+  }));
 
   const win = document.querySelector('.stage .desk');
   let ticking = false;

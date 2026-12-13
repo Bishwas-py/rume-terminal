@@ -13,6 +13,7 @@
   import type { Snippet } from 'svelte';
 
   let { path, folder, visible, tools }: { path: string; folder: string; visible: boolean; tools?: Snippet } = $props();
+  const SAFE_URL = /^(?:(?:https?|mailto|asset):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
   const markdown = $derived(/\.mdx?$/i.test(path));
   let shown = $state<'preview' | 'file' | 'changes'>('file');
   $effect.pre(() => {
@@ -20,7 +21,7 @@
   });
   let previewText = $state('');
   const rendered = $derived(
-    shown === 'preview' ? DOMPurify.sanitize(markdownHtml(previewText, path.slice(0, path.lastIndexOf('/')), convertFileSrc)) : '',
+    shown === 'preview' ? DOMPurify.sanitize(markdownHtml(previewText, path.slice(0, path.lastIndexOf('/')), convertFileSrc), { ALLOWED_URI_REGEXP: SAFE_URL }) : '',
   );
   function showPreview() {
     previewText = editor?.state.doc.toString() ?? disk ?? '';
@@ -192,9 +193,11 @@
   .mdview :global(code) { background: var(--sel); border-radius: 4px; padding: 1px 4px; }
   .mdview :global(pre) { background: var(--sel); border-radius: 6px; padding: 10px 12px; overflow: auto; }
   .mdview :global(pre code) { background: none; padding: 0; }
-  .mdview :global(blockquote) { border-left: 3px solid var(--line); padding-left: 12px; color: var(--dim); }
-  .mdview :global(table) { border-collapse: collapse; }
+  .mdview :global(blockquote) { border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; padding: 8px 12px; color: var(--dim); background: color-mix(in srgb, var(--sel) 60%, transparent); }
+  .mdview :global(blockquote > :last-child) { margin-bottom: 0; }
+  .mdview :global(table) { border-collapse: collapse; background: color-mix(in srgb, var(--sel) 45%, transparent); }
   .mdview :global(:is(th, td)) { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+  .mdview :global(th) { background: var(--sel); }
   .mdview :global(img) { max-width: 100%; }
   .mdview :global(hr) { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
   .diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
