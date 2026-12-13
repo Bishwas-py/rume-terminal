@@ -7,15 +7,25 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const WINDOWS: bool = cfg!(windows);
-pub const MACHINE: &str = machine(WINDOWS);
-pub const FILES: &str = if WINDOWS { "Explorer" } else { "Finder" };
+pub const LINUX: bool = cfg!(target_os = "linux");
+/// Windows and Linux share the PC side of the UI: Ctrl shortcuts that leave Ctrl+letter to the shell,
+/// Rume's own window controls and menus. Paths and shells still follow WINDOWS.
+pub const PC: bool = !cfg!(target_os = "macos");
+pub const MACHINE: &str = machine(PC);
+pub const FILES: &str = if WINDOWS { "Explorer" } else if LINUX { "Files" } else { "Finder" };
 
 pub const fn machine(win: bool) -> &'static str {
     if win { "PC" } else { "Mac" }
 }
 
 pub fn launch_hint(win: bool) -> &'static str {
-    if win { "Open apps, files and links with: powershell.exe -NoProfile -Command \"Start-Process '<target>'\"." } else { "Launch Mac apps with open -a." }
+    if win {
+        "Open apps, files and links with: powershell.exe -NoProfile -Command \"Start-Process '<target>'\"."
+    } else if LINUX {
+        "Open apps, files and links with: xdg-open '<target>'."
+    } else {
+        "Launch Mac apps with open -a."
+    }
 }
 
 pub fn no_git(win: bool) -> String {
@@ -305,8 +315,10 @@ pub fn git_candidates() -> Vec<PathBuf> {
         let path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("git.exe")).collect::<Vec<_>>();
         installs.iter().filter_map(|(v, r)| env_path(v, r)).chain(path).collect()
     } else {
+        // Linux distros put git in /usr/bin; on a Mac /usr/bin/git is Apple's stub that pops an install dialog, so it stays off that list.
+        let linux: &[&str] = if LINUX { &["/usr/bin/git"] } else { &[] };
         ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
-            .map(PathBuf::from).to_vec()
+            .iter().chain(linux).map(PathBuf::from).collect()
     }
 }
 
@@ -432,6 +444,9 @@ pub fn install_git() -> Result<(), String> {
         command("cmd").args(["/C", "start", "", "winget", "install", "--id", "Git.Git", "-e", "--source", "winget"]).status().map_err(|e| e.to_string())?;
         return Ok(());
     }
+    if LINUX {
+        return Err("Install git from a terminal: sudo dnf install git (Fedora) or sudo apt install git (Ubuntu)".into());
+    }
     command("/usr/bin/xcode-select").arg("--install").status().map_err(|e| e.to_string())?;
     std::thread::spawn(|| {
         for _ in 0..20 {
@@ -447,10 +462,12 @@ pub fn install_git() -> Result<(), String> {
 
 // Window.
 
-pub const MENU_BAR: bool = !WINDOWS;
-pub const OWN_CONTROLS: bool = WINDOWS;
+pub const MENU_BAR: bool = !PC;
+pub const OWN_CONTROLS: bool = PC;
 pub const GIT_HELP: (&str, &str) = if WINDOWS {
     ("Git for Windows installs through winget", "Install Git")
+} else if LINUX {
+    ("Your package manager has it", "Show how")
 } else {
     ("Apple's free developer tools add it", "Install developer tools")
 };
@@ -468,6 +485,9 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
         .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
     #[cfg(windows)]
     let w = w.decorations(false).browser_accelerator_keys(false).effects(EffectsBuilder::new().effect(Effect::Mica).state(EffectState::Active).build());
+    // Linux: Rume draws its own title bar and window buttons (as on Windows) instead of the desktop's frame plus a menu bar.
+    #[cfg(target_os = "linux")]
+    let w = w.decorations(false);
     w.build().map(|_| ())
 }
 
@@ -550,7 +570,7 @@ pub fn accel_on(win: bool, accel: &str) -> String {
 
 pub fn keys() -> Vec<(String, String, String)> {
     let tabs = (1..=9).map(|n| (format!("tab_{n}"), format!("Tab {n}"), format!("CmdOrCtrl+{n}")));
-    KEYS.iter().map(|(i, l, a)| (i.to_string(), l.to_string(), a.to_string())).chain(tabs).map(|(i, l, a)| (i, l, accel_on(WINDOWS, &a))).collect()
+    KEYS.iter().map(|(i, l, a)| (i.to_string(), l.to_string(), a.to_string())).chain(tabs).map(|(i, l, a)| (i, l, accel_on(PC, &a))).collect()
 }
 
 #[cfg(test)]

@@ -1306,6 +1306,7 @@ async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<
 #[derive(Serialize)]
 struct Platform {
     win: bool,
+    pc: bool,
     home: String,
     machine: &'static str,
     files: &'static str,
@@ -1318,7 +1319,7 @@ struct Platform {
 #[tauri::command]
 fn platform() -> Platform {
     let keys = os::keys().into_iter().map(|(id, _, accel)| (id, accel)).collect();
-    Platform { win: os::WINDOWS, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys, controls: os::OWN_CONTROLS, git_help: os::GIT_HELP }
+    Platform { win: os::WINDOWS, pc: os::PC, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys, controls: os::OWN_CONTROLS, git_help: os::GIT_HELP }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

@@ -1000,7 +1000,7 @@ pub fn parse_ps(text: &str) -> Vec<Proc> {
     text.lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
-            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?, etime_secs(it.next()?)?);
+            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse::<i64>().ok()?.max(0) as u32, etime_secs(it.next()?)?);
             let cmd = it.collect::<Vec<_>>().join(" ");
             (!cmd.is_empty()).then_some(Proc { pid, ppid, tpgid, secs, cmd })
         })

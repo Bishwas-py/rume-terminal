@@ -110,6 +110,17 @@
   let spin = $state(0);
   let showNav = $state(localStorage.getItem('rume-nav') !== '0');
   let showAside = $state(localStorage.getItem('rume-aside') !== '0');
+  // Small or tiled windows: panels fold away below these widths; the header buttons still peek one open.
+  const NAV_MIN = 760, ASIDE_MIN = 1100;
+  let vw = $state(window.innerWidth);
+  let peek = $state<'nav' | 'aside' | null>(null);
+  const navOn = $derived(vw >= NAV_MIN ? showNav : peek === 'nav');
+  const asideOn = $derived(vw >= ASIDE_MIN ? showAside : peek === 'aside');
+  $effect(() => {
+    const onResize = () => { vw = window.innerWidth; if (vw >= ASIDE_MIN) peek = null; };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
   const W = { nav: 256, aside: 320 };
   let widths = $state({ nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside });
 
@@ -240,7 +251,7 @@
 
   function pollTasks() {
     const folder = current;
-    if (!folder || !showAside) return;
+    if (!folder || !asideOn) return;
     invoke<Task[]>('folder_tasks', { folder, ai: agent ?? '' }).then((list) => { if (folder === current) tasks = { folder, list }; }).catch(() => {});
   }
 
@@ -326,7 +337,12 @@
   const src = (p: string | null | undefined) => (p ? convertFileSrc(p) : '');
   const nameOf = base;
   const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
-  function toggle(which: 'nav' | 'aside') {
+  function toggle(which: 'nav' | 'aside', peekable = true) {
+    if (peekable && vw < (which === 'nav' ? NAV_MIN : ASIDE_MIN)) {
+      peek = peek === which ? null : which;
+      setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+      return;
+    }
     if (which === 'nav') showNav = !showNav;
     else showAside = !showAside;
     localStorage.setItem('rume-nav', showNav ? '1' : '0');
@@ -512,7 +528,7 @@
 
   async function folderMenu(e: MouseEvent, f: Folder) {
     e.preventDefault();
-    if (os.win) {
+    if (os.pc) {
       return openCtx(e, [
         { label: 'open', action: () => select(f.path) },
         { label: 'new tab here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
@@ -894,8 +910,8 @@
     const { theme, folders: nav, log: aside, bg, ...rest } = patch;
     if (typeof bg === 'string') await setBg(bg);
     if (!bg && typeof theme === 'string' && themes.list.includes(theme)) await applyTheme(theme);
-    if (typeof nav === 'boolean' && nav !== showNav) toggle('nav');
-    if (typeof aside === 'boolean' && aside !== showAside) toggle('aside');
+    if (typeof nav === 'boolean' && nav !== showNav) toggle('nav', false);
+    if (typeof aside === 'boolean' && aside !== showAside) toggle('aside', false);
     const known = Object.fromEntries(Object.entries(rest).filter(([k]) => k in settings));
     setSettings({ ...settings, ...known } as Settings);
     const onOff = (v: unknown, what: string) => `${what} ${v ? 'on' : 'off'}`;
@@ -1255,7 +1271,7 @@
       followed = data.moved;
       log = data.log;
       harness = data.harness;
-      if (os.win) {
+      if (os.pc) {
         document.documentElement.classList.add('win');
         // the webview's own right-click menu (back, refresh, print) is a browser's, not Rume's; text fields keep theirs
         const noMenu = (e: MouseEvent) => {
@@ -1351,29 +1367,29 @@
 <div class="app">
   <header data-tauri-drag-region class:selfdrawn={os.controls}>
     <div class="seg panels">
-      <button class:on={showNav} aria-pressed={showNav} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
+      <button class:on={navOn} aria-pressed={navOn} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
     </div>
     <div class="title" data-tauri-drag-region>
       {#if cur}{#if cur.icon}<img class="ticon" src={src(cur.icon)} alt="" />{:else if !cur.root}<span class="ticon dim">{@html svg(cur.category)}</span>{/if}{cur.name} <span class="dim">{[cur.harness, sizes[sid]?.join('×')].filter(Boolean).join('  ')}</span>{/if}
     </div>
     <button class="searchbar" onclick={() => openSearch()}>
-      <span>search folders, commands, files</span>
+      <span><span class="long">search folders, commands, files</span><span class="short">search</span></span>
       {@render keycaps(keyOf('search'))}
     </button>
     <div class="seg panels">
-      <button class:on={showAside} aria-pressed={showAside} onclick={() => toggle('aside')} title={keyOf('toggle_aside')}>log</button>
+      <button class:on={asideOn} aria-pressed={asideOn} onclick={() => toggle('aside')} title={keyOf('toggle_aside')}>log</button>
     </div>
     {#if os.controls}
       <div class="wins">
-        <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize">─</button>
-        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label="Maximize">□</button>
-        <button class="shut" onclick={quit} aria-label="Close">×</button>
+        <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor"/></svg></button>
+        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+        <button class="shut" onclick={quit} aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor"/></svg></button>
       </div>
     {/if}
   </header>
 
   <div class="body" style:--nav-w="{widths.nav}px" style:--aside-w="{widths.aside}px">
-    {#if showNav}
+    {#if navOn}
     <nav aria-label="Folders" onmouseenter={() => { navHover = true; hold(); }} onmouseleave={() => { navHover = false; hold(400); }}>
       <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize folders" title="drag to resize, double click to reset"
         onpointerdown={(e) => resize(e, 'nav')} ondblclick={() => resetWidth('nav')}></div>
@@ -1539,7 +1555,7 @@
       </footer>
     </main>
 
-    {#if showAside}
+    {#if asideOn}
     <aside aria-label="Log and assets">
       <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize log" title="drag to resize, double click to reset"
         onpointerdown={(e) => resize(e, 'aside')} ondblclick={() => resetWidth('aside')}></div>
@@ -1684,8 +1700,8 @@
   header > *, .status > * { zoom: var(--panel-zoom, 1); }
   header { height: calc(38px * var(--panel-zoom, 1)); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 84px; background: var(--side-g); border-bottom: 1px solid var(--line); }
   header.selfdrawn { padding: 0 0 0 10px; }
-  .wins { display: flex; align-self: stretch; }
-  .wins button { width: 46px; border: 0; border-radius: 0; background: none; color: var(--dim); cursor: pointer; }
+  .wins { display: flex; align-self: stretch; margin-left: 6px; }
+  .wins button { width: 44px; display: grid; place-items: center; border: 0; border-radius: 0; background: none; color: var(--dim); cursor: pointer; }
   .wins button:hover { background: var(--line); color: var(--text); }
   .wins .shut:hover { background: #c42b1c; color: #fff; }
   .tip { position: fixed; z-index: 50; max-width: 320px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg);
@@ -1705,6 +1721,11 @@
   .searchbar { width: 280px; height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; border-radius: var(--r); border: 1px solid var(--line); background: var(--bg); color: var(--dim); }
   .searchbar:hover { color: var(--text); }
   .searchbar > span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .searchbar { width: clamp(150px, 24vw, 300px); }
+  .searchbar .short { display: none; }
+  @media (max-width: 1100px) { .title .dim { display: none; } }
+  @media (max-width: 950px) { .searchbar .long { display: none; } .searchbar .short { display: inline; } }
+  @media (max-width: 700px) { header { gap: 6px; } .searchbar :global(.keys) { display: none; } .searchbar { width: 90px; } }
   .body { flex: 1; display: flex; min-height: 0; }
   .grip { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; z-index: 5; cursor: col-resize; }
   .grip:hover { background: var(--line); }

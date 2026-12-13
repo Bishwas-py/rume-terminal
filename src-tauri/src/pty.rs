@@ -73,6 +73,34 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let (app2, id2) = (app.clone(), id.clone());
+    // Output is batched: TUIs (Claude Code, spinners) write hundreds of tiny chunks a second, and every
+    // emit runs script on the webview's main thread. Gather what arrives within a few ms into one emit.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let (app3, id3) = (app.clone(), id.clone());
+    std::thread::spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        const WINDOW: Duration = Duration::from_millis(5);
+        const MAX: usize = 256 * 1024;
+        while let Ok(mut batch) = rx.recv() {
+            let until = Instant::now() + WINDOW;
+            let mut open = true;
+            while batch.len() < MAX {
+                match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(more) => batch.push_str(&more),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => { open = false; break; }
+                }
+            }
+            let _ = app3.emit("pty", (&id3, batch));
+            if !open {
+                break;
+            }
+        }
+        if !QUITTING.load(Ordering::Relaxed) {
+            let _ = app3.emit("pty-exit", &id3);
+        }
+    });
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut carry: Vec<u8> = Vec::new();
@@ -104,11 +132,11 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
                     }
                 }
             }
-            let _ = app2.emit("pty", (&id2, text));
+            if !text.is_empty() && tx.send(text).is_err() {
+                break;
+            }
         }
-        if !QUITTING.load(Ordering::Relaxed) {
-            let _ = app2.emit("pty-exit", &id2);
-        }
+        drop(tx); // the batcher flushes what is left, then reports the exit
     });
     st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new(), folder: folder.clone() });
     watch(&app, &st, &folder)?;
