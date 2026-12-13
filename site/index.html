@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rume Terminal, a Mac terminal that keeps Claude Code sessions with their folders</title>
 <meta name="description" content="Rume Terminal is a terminal for the Mac. Every folder keeps its Claude Code sessions, tabs and files, so switching projects never loses your place.">
-<link rel="canonical" href="https://rumeterminal.com/">
+<link rel="canonical" href="https://rume.bishwas.net/">
 <link rel="icon" href="media/icon.png">
 <link rel="preload" href="fonts/familjen-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:title" content="Rume Terminal">
 <meta property="og:description" content="A Mac terminal that keeps every Claude Code session with the folder it started in.">
-<meta property="og:image" content="https://rumeterminal.com/media/hero.webp">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Rume Terminal","operatingSystem":"macOS","applicationCategory":"DeveloperApplication","url":"https://rumeterminal.com/"}</script>
+<meta property="og:image" content="https://rume.bishwas.net/media/hero.webp">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Rume Terminal","operatingSystem":"macOS","applicationCategory":"DeveloperApplication","url":"https://rume.bishwas.net/"}</script>
 <style>
   @font-face { font-family: "Familjen Grotesk"; src: url(fonts/familjen-grotesk-latin-wght-normal.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
   :root { --ground: #fbfaf8; --ink: #1a1820; --dim: #625e68; --line: rgba(26,24,32,.1);
@@ -37,6 +37,11 @@
   .btn .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .9; animation: spin .7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   nav .btn { padding: 8px 18px; font-size: 15px; }
+  .repo { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); text-decoration: none; font-size: 15px; font-weight: 600; transition: box-shadow .2s; }
+  .repo:hover { box-shadow: inset 0 0 0 1px rgba(26,24,32,.3); }
+  .repo svg { width: 18px; height: 18px; }
+  .repo .stars { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-left: 1px solid var(--line); color: var(--dim); font-variant-numeric: tabular-nums; }
+  .repo .stars svg { width: 14px; height: 14px; }
 
   .hero { padding: 90px 0 0; }
   h1 { font-size: clamp(46px, 7vw, 96px); line-height: .98; letter-spacing: -.04em; margin: 0 0 24px; font-weight: 700; max-width: 900px; }
@@ -84,7 +89,13 @@
   footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
   @media (max-width: 820px) {
-    nav .links { display: none; }
+    nav .links, .repo .word { display: none; }
+    nav .wrap { gap: 8px; }
+    nav .brand { font-size: 17px; white-space: nowrap; gap: 8px; }
+    nav .brand img { width: 26px; height: 26px; }
+    .repo { padding: 0 10px; height: 34px; }
+    .repo .stars { padding-left: 8px; }
+    nav .btn { padding: 7px 13px; font-size: 14px; }
     .hero { padding-top: 48px; }
     .stage { margin-top: 48px; }
     .split, .row { grid-template-columns: 1fr; gap: 24px; }
@@ -108,6 +119,7 @@
   <div class="wrap">
     <a class="brand" href="/"><img src="media/icon.png" alt="">Rume Terminal</a>
     <div class="links"><a href="#folders">Folders</a><a href="#ask">Ask</a><a href="#themes">Themes</a></div>
+    <a class="repo" href="https://github.com/Bishwas-py/rume-terminal" aria-label="Rume Terminal on GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg><span class="word">GitHub</span><span class="stars"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg><span id="stars">Star</span></span></a>
     <a class="btn" href="https://github.com/Bishwas-py/rume-terminal/releases/latest/download/Rume-Terminal.dmg">Download</a>
   </div>
 </nav>
@@ -206,6 +218,11 @@
 
 <script>
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  fetch('https://api.github.com/repos/Bishwas-py/rume-terminal').then((r) => r.ok && r.json()).then((d) => {
+    const n = d?.stargazers_count;
+    if (typeof n === 'number') document.getElementById('stars').textContent = n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n);
+  }).catch(() => {});
 
   document.querySelectorAll('a[href$=".dmg"]').forEach((a) => a.addEventListener('click', () => {
     if (a.classList.contains('busy')) return;
