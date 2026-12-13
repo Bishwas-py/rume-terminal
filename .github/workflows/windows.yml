@@ -1,0 +1,63 @@
+name: Windows
+
+# Tests and builds the Windows installer on every pull request. A version tag (v*) also attaches it to that
+# release as Rume-Terminal-Setup.exe, so releases/latest/download/Rume-Terminal-Setup.exe always points at the newest.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install
+        run: bun install
+
+      - name: Check the page
+        run: bun run check
+
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build the installer
+        run: bunx tauri build --bundles nsis
+
+      - name: Name it for the download link
+        shell: pwsh
+        run: Copy-Item (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName Rume-Terminal-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rume-Terminal-Setup
+          path: Rume-Terminal-Setup.exe
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # a tag without a release yet gets a draft one, so publishing it stays a person's choice
+        run: |
+          gh release view "${{ github.ref_name }}" > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { gh release create "${{ github.ref_name }}" --draft --generate-notes }
+          gh release upload "${{ github.ref_name }}" Rume-Terminal-Setup.exe --clobber
+        shell: pwsh
