@@ -122,7 +122,8 @@ pub(crate) fn pty_write(app: AppHandle, st: State<App>, id: String, data: String
     let mut ss = st.sessions.lock().unwrap();
     let s = ss.get_mut(&id).ok_or("no session")?;
     let cmd = feed_input(&mut s.line, &data);
-    let at_prompt = s.child.process_id().is_some_and(|sh| os::at_prompt(&*s.master, sh));
+    // only a submitted line needs it, and it must be taken before the shell starts running that line
+    let at_prompt = cmd.is_some() && s.child.process_id().is_some_and(|sh| os::at_prompt(&*s.master, sh));
     s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
     let folder = s.folder.clone();
     drop(ss);

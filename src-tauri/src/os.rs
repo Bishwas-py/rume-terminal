@@ -353,8 +353,12 @@ pub fn procs() -> Vec<Proc> {
         return crate::core::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
     }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    let Ok(mut sys) = System::new() else { return Vec::new() };
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    // Rume asks every second. One table kept between calls, and a process's command line read once, not on every call:
+    // reading every command line again each time costs real CPU on Windows.
+    static SYS: std::sync::LazyLock<std::sync::Mutex<Option<System>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(System::new().ok()));
+    let mut guard = SYS.lock().unwrap();
+    let Some(sys) = guard.as_mut() else { return Vec::new() };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet));
     sys.processes().values().filter_map(|p| {
         let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };
@@ -370,9 +374,10 @@ pub fn at_prompt(master: &dyn portable_pty::MasterPty, shell: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        // no terminal process groups: the shell is at its prompt when nothing runs under it
+        // no terminal process groups: the shell is at its prompt when nothing runs under it.
+        // Listing every process takes a while on Windows, so a list up to 1.5 s old is used.
         let _ = master;
-        !procs().iter().any(|p| p.ppid == shell)
+        !crate::agents::procs_within(std::time::Duration::from_millis(1500)).iter().any(|p| p.ppid == shell)
     }
 }
 
