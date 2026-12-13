@@ -19,7 +19,7 @@
   import { seenLinks } from '$lib/shape';
   import { base, caps, isKeyLabel, keyFor, keyOf, os, tilde, within } from '$lib/os.svelte';
   import { copyText } from '$lib/copy.svelte';
-  import { ago as agoAt, shellPath } from '$lib/format';
+  import { ago as agoAt, droppedText, shellPath } from '$lib/format';
   import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
@@ -666,6 +666,19 @@
     const id = active[folder];
     picks[id] = [];
     setTimeout(() => { [text].flat().forEach((t) => terms[id]?.paste(t)); terms[id]?.focus(); }, fresh ? 800 : 30);
+  }
+
+  async function dropFromOutside(dt: DataTransfer, folder: string) {
+    const files = [...dt.files];
+    const uris = dt.getData('text/uri-list');
+    const text = dt.getData('text/plain');
+    let paths = files.length || dt.types.includes('Files') ? await invoke<string[]>('dropped_paths').catch(() => []) : [];
+    if (!paths.length) {
+      const images = files.filter((f) => f.type.startsWith('image/'));
+      paths = await Promise.all(images.map(async (f) => invoke<string>('save_image', { bytes: [...new Uint8Array(await f.arrayBuffer())], ext: f.type.split('/')[1] ?? 'png' })));
+    }
+    const typed = droppedText(paths, uris, text);
+    if (typed) pasteInto(folder, typed);
   }
 
   function dropOnFolder(e: DragEvent, f: Folder) {
@@ -1483,6 +1496,7 @@
           if (asset && current) pasteInto(current, `${shellPath(asset)} `);
           else if (t && current) pasteInto(current, JSON.parse(t));
           else if (dragFrom && current && dragFrom !== current) openLink(dragFrom, current);
+          else if (!dragFrom && e.dataTransfer && current) dropFromOutside(e.dataTransfer, current);
         }}>
         {#each Object.entries(tabs).flatMap(([folder, ids]) => ids.map((id) => ({ folder, id }))) as { folder, id } (id)}
             {#if logs[id]}

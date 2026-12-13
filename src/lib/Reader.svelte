@@ -6,11 +6,34 @@
   import { fileIcon } from '$lib/fileicons';
   import { base, keyLabel, mod, within } from '$lib/os.svelte';
   import { createEditor, nextMatch } from '$lib/editor';
+  import { markdownHtml } from '$lib/markdown';
+  import { convertFileSrc } from '@tauri-apps/api/core';
+  import { openUrl } from '@tauri-apps/plugin-opener';
+  import DOMPurify from 'dompurify';
 
   import type { Snippet } from 'svelte';
 
   let { path, folder, visible, tools }: { path: string; folder: string; visible: boolean; tools?: Snippet } = $props();
-  let shown = $state<'file' | 'changes'>('file');
+  const SAFE_URL = /^(?:(?:https?|mailto|asset):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+  const markdown = $derived(/\.mdx?$/i.test(path));
+  let shown = $state<'preview' | 'file' | 'changes'>('file');
+  $effect.pre(() => {
+    shown = markdown ? 'preview' : 'file';
+  });
+  let previewText = $state('');
+  const rendered = $derived(
+    shown === 'preview' ? DOMPurify.sanitize(markdownHtml(previewText, path.slice(0, path.lastIndexOf('/')), convertFileSrc), { ALLOWED_URI_REGEXP: SAFE_URL }) : '',
+  );
+  function showPreview() {
+    previewText = editor?.state.doc.toString() ?? disk ?? '';
+    shown = 'preview';
+  }
+  function follow(e: MouseEvent) {
+    const a = (e.target as HTMLElement).closest('a');
+    if (!a) return;
+    e.preventDefault();
+    if (/^(https?|mailto):/i.test(a.href)) openUrl(a.href);
+  }
   let disk = $state<string | null | undefined>(undefined);
   let diskDoc = Text.empty;
   let diff = $state<string | null | undefined>(undefined);
@@ -28,6 +51,7 @@
   function setDisk(t: string | null) {
     disk = t;
     diskDoc = t == null ? Text.empty : Text.of(t.split('\n'));
+    if (!edited) previewText = t ?? '';
   }
 
   $effect(() => {
@@ -109,6 +133,7 @@
     {:else if edited}<span class="dim small">edited · {saveKey} saves</span>{/if}
     {#if tools}<span class="tools">{@render tools()}</span>{/if}
     <span class="views" role="tablist">
+      {#if markdown}<button role="tab" aria-selected={shown === 'preview'} class:on={shown === 'preview'} onclick={showPreview}>preview</button>{/if}
       <button role="tab" aria-selected={shown === 'file'} class:on={shown === 'file'} onclick={() => (shown = 'file')}>file</button>
       <button role="tab" aria-selected={shown === 'changes'} class:on={shown === 'changes'} onclick={() => (shown = 'changes')}>
         changes{#if added || removed}<span class="ok"> +{added}</span><span class="del"> −{removed}</span>{/if}
@@ -118,7 +143,10 @@
   {#if typeof disk === 'string'}
     <div class="editor" hidden={shown !== 'file'} bind:this={host} aria-label="Edit {rel}"></div>
   {/if}
-  {#if shown === 'file'}
+  {#if shown === 'preview' && typeof disk === 'string'}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="mdview" onclick={follow}>{@html rendered}</div>
+  {:else if shown !== 'changes'}
     {#if disk === undefined}
       <p class="dim note">reading…</p>
     {:else if disk === null}
@@ -156,6 +184,24 @@
   .small { font-size: 0.85em; white-space: nowrap; }
   .link { color: var(--accent); text-decoration: underline; padding: 0; }
   .diff span { display: block; padding: 0 6px; }
+  .mdview { flex: 1; overflow: auto; padding: 10px 6px 40px; line-height: 1.6; user-select: text; max-width: 90ch; }
+  .mdview :global(:is(h1, h2, h3, h4)) { margin: 1.2em 0 0.4em; line-height: 1.3; }
+  .mdview :global(h1) { font-size: 1.5em; }
+  .mdview :global(h2) { font-size: 1.25em; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .mdview :global(h3) { font-size: 1.1em; }
+  .mdview :global(:is(p, ul, ol, pre, table, blockquote)) { margin: 0 0 0.9em; }
+  .mdview :global(:is(ul, ol)) { padding-left: 1.6em; }
+  .mdview :global(a) { color: var(--accent); }
+  .mdview :global(code) { background: var(--sel); border-radius: 4px; padding: 1px 4px; }
+  .mdview :global(pre) { background: var(--sel); border-radius: 6px; padding: 10px 12px; overflow: auto; }
+  .mdview :global(pre code) { background: none; padding: 0; }
+  .mdview :global(blockquote) { border-left: 3px solid var(--line); border-radius: 0 6px 6px 0; padding: 8px 12px; color: var(--dim); background: color-mix(in srgb, var(--sel) 60%, transparent); }
+  .mdview :global(blockquote > :last-child) { margin-bottom: 0; }
+  .mdview :global(table) { border-collapse: collapse; background: color-mix(in srgb, var(--sel) 45%, transparent); }
+  .mdview :global(:is(th, td)) { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+  .mdview :global(th) { background: var(--sel); }
+  .mdview :global(img) { max-width: 100%; }
+  .mdview :global(hr) { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
   .diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
   .diff .rem { background: color-mix(in srgb, #e06c75 16%, transparent); }
   .diff .hunk { color: var(--accent); margin-top: 6px; }

@@ -473,6 +473,7 @@ pub const GIT_HELP: (&str, &str) = if WINDOWS {
 };
 
 pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    #[cfg(not(target_os = "linux"))]
     use tauri::window::{Effect, EffectState, EffectsBuilder};
     let w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
         .title("Rume")

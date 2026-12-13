@@ -8,4 +8,9 @@ export const ago = (t: number, now: number) => {
 
 export const shellPath = (p: string) => p.replace(/[^\w./~@%+=:,-]/g, '\\$&');
 
+export const droppedText = (paths: string[], uris: string, text: string) =>
+  paths.length
+    ? paths.map(shellPath).join(' ') + ' '
+    : uris.split(/\r?\n/).find((l) => l.trim() && !l.startsWith('#'))?.trim() ?? (text.trim() ? text : '');
+
 export const bytes =(b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`);

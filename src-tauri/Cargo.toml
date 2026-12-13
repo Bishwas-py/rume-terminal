@@ -37,8 +37,8 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", features = ["NSString", "NSAttributedString", "NSGeometry", "NSDictionary"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSFont", "NSAttributedString"] }
+objc2-foundation = { version = "0.3.2", features = ["NSString", "NSAttributedString", "NSGeometry", "NSDictionary", "NSArray", "NSURL"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSFont", "NSAttributedString", "NSPasteboard"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
