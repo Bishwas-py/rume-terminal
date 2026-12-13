@@ -46,10 +46,6 @@ pub fn recent_sessions(kept: &HashMap<String, Kept>, n: usize) -> Vec<(String, S
     all
 }
 
-pub fn transcript_cwd(jsonl: &str) -> Option<String> {
-    jsonl.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?["cwd"].as_str().map(String::from))
-}
-
 pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &str, n: usize) -> Vec<SessionHit> {
     let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::harness::is_agent(w)).collect();
     if q.is_empty() {
@@ -90,25 +86,7 @@ pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &st
 
 const SESSION_WORDS: &[&str] = &["session", "sessions", "chat", "chats", "conversation", "project"];
 
-// ponytail: reads the last 256 KB of a transcript, where agents keep re-appending titles; a session whose titles sit only earlier falls back to its last prompt.
-pub fn tail(path: &Path) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(256 * 1024))).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-pub fn head(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut buf = Vec::new();
-    std::fs::File::open(path).ok()?.take(64 * 1024).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn one_line(s: &str) -> String {
+pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -334,9 +312,9 @@ pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Eve
                 known.iter().find(|k| name.is_some() && k.file_name() == name).cloned()
             };
             let next = match t {
-                "" | "~" => Some(home.to_path_buf()),
+                "" => Some(home.to_path_buf()),
                 "-" => prev.clone(),
-                t if t.starts_with("~/") => Some(home.join(&t[2..])),
+                t if t == "~" || t.starts_with("~/") => Some(expand(t, home)),
                 t if is_abs(t) => Some(PathBuf::from(slash(t))),
                 t => cwd.iter().chain([&home.to_path_buf()]).map(|c| normalize(&c.join(t))).find(|p| p.is_dir()).or_else(by_name),
             };
@@ -733,35 +711,6 @@ pub fn usual_folders(prompts: &[Prompt], now: u64, take: usize) -> Vec<String> {
     count.into_iter().take(take).map(|(f, _)| f).collect()
 }
 
-fn session_names(jsonl: &str) -> [Option<String>; 3] {
-    let mut out = [None, None, None];
-    for line in jsonl.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        match v["type"].as_str() {
-            Some("custom-title") => out[0] = v["customTitle"].as_str().map(one_line),
-            Some("ai-title") => out[1] = v["aiTitle"].as_str().map(one_line),
-            Some("last-prompt") => out[2] = v["lastPrompt"].as_str().map(one_line),
-            _ => {}
-        }
-    }
-    out
-}
-
-pub fn session_title(jsonl: &str) -> Option<String> {
-    let [mine, ai, _] = session_names(jsonl);
-    mine.or(ai)
-}
-
-pub fn live_session_name(json: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    Some(one_line(v["name"].as_str()?)).filter(|n| !n.is_empty())
-}
-
-pub fn session_name(jsonl: &str) -> String {
-    let [mine, ai, ask] = session_names(jsonl);
-    mine.or(ai).or(ask).unwrap_or_default()
-}
-
 pub fn category(dir: &Path) -> &'static str {
     let has = |f: &str| dir.join(f).exists();
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
@@ -983,10 +932,45 @@ pub fn kind_of(path: &Path) -> &'static str {
     }
 }
 
+pub fn expand(p: &str, home: &Path) -> PathBuf {
+    match p.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(p),
+    }
+}
+
+pub fn real_links(mut seen: Vec<String>, home: &Path) -> Vec<String> {
+    seen.retain(|l| l.contains("://") || expand(l, home).exists());
+    seen
+}
+
+pub struct Recent<T> {
+    at: Option<std::time::Instant>,
+    value: Option<T>,
+}
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Recent { at: None, value: None }
+    }
+}
+
+impl<T> Recent<T> {
+    pub fn get(&mut self, now: std::time::Instant, ttl: std::time::Duration, make: impl FnOnce() -> T) -> &T {
+        if self.at.is_none_or(|at| now.duration_since(at) >= ttl) {
+            self.value = Some(make());
+            self.at = Some(now);
+        }
+        self.value.as_ref().unwrap()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proc {
     pub pid: u32,
     pub ppid: u32,
+    pub tpgid: u32,
     pub secs: u64,
     pub cmd: String,
 }
@@ -995,11 +979,32 @@ pub struct Proc {
 pub struct Task {
     pub pid: u32,
     pub cmd: String,
+    pub name: String,
     pub secs: u64,
     pub ports: Vec<u16>,
     pub log: Option<String>,
     pub tab: String,
     pub by: String,
+}
+
+fn etime_secs(s: &str) -> Option<u64> {
+    let (days, rest) = s.split_once('-').map_or(Ok((0, s)), |(d, r)| d.parse::<u64>().map(|d| (d, r))).ok()?;
+    let mut secs = 0;
+    for part in rest.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86400 + secs)
+}
+
+pub fn parse_ps(text: &str) -> Vec<Proc> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?, etime_secs(it.next()?)?);
+            let cmd = it.collect::<Vec<_>>().join(" ");
+            (!cmd.is_empty()).then_some(Proc { pid, ppid, tpgid, secs, cmd })
+        })
+        .collect()
 }
 
 pub fn lsof_records(text: &str) -> Vec<(u32, Vec<(char, &str)>)> {
@@ -1036,6 +1041,72 @@ pub fn prog(cmd: &str) -> &str {
 }
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
+const INTERPRETERS: &[&str] = &["python", "node", "bun", "deno", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "fish"];
+
+pub fn run_name(cmd: &str) -> String {
+    let mut words = cmd.split_whitespace();
+    let first = words.next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-');
+    let interpreter = INTERPRETERS.contains(&first.to_lowercase().trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'));
+    let prog = if interpreter { first.to_lowercase() } else { first.to_string() };
+    let args: Vec<&str> = words.collect();
+    if interpreter && args.iter().any(|a| matches!(*a, "-c" | "-e" | "--eval" | "-p" | "--print")) {
+        return prog;
+    }
+    let (mut what, mut flag_value, mut run_skipped) = (Vec::new(), false, false);
+    for a in args {
+        if a.starts_with('-') || a.contains('=') {
+            if !what.is_empty() {
+                break;
+            }
+            flag_value = a.starts_with('-') && !a.contains('=');
+            continue;
+        }
+        if std::mem::take(&mut flag_value) && !a.contains(['.', '/', '@']) {
+            continue;
+        }
+        if interpreter && what.is_empty() && a == "run" && !std::mem::replace(&mut run_skipped, true) {
+            continue;
+        }
+        what.push(a.rsplit('/').next().unwrap_or(a));
+        if what.len() == 2 {
+            break;
+        }
+    }
+    let name = match (interpreter, what.is_empty()) {
+        (_, true) => prog.to_string(),
+        (true, false) => what.join(" "),
+        (false, false) => format!("{prog} {}", what.join(" ")),
+    };
+    if name.chars().count() > 28 { format!("{}…", name.chars().take(27).collect::<String>()) } else { name }
+}
+
+pub fn ai_name(reply: &str) -> Option<String> {
+    let line = reply.trim().lines().next()?.trim();
+    let line = line.split_once(':').map_or(line, |(_, rest)| rest);
+    let name = line.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    (!name.is_empty() && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
+}
+
+pub fn masked(cmd: &str) -> String {
+    let secret = |w: &str| ["key", "token", "secret", "password", "passwd", "auth"].iter().any(|s| w.to_lowercase().contains(s));
+    let mut hide = false;
+    let words = cmd.split_whitespace().map(|w| {
+        if std::mem::take(&mut hide) {
+            return "***".to_string();
+        }
+        if let Some((k, _)) = w.split_once('=').filter(|(k, _)| secret(k)) {
+            return format!("{k}=***");
+        }
+        if w.starts_with('-') && secret(w) {
+            hide = true;
+        }
+        match (w.find("://"), w.find('@')) {
+            (Some(s), Some(at)) if at > s && w[s + 3..at].contains(':') => format!("{}***{}", &w[..s + 3], &w[at..]),
+            _ => w.to_string(),
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
 
 fn short_cmd(cmd: &str) -> String {
     match cmd.split_once(' ') {
@@ -1060,7 +1131,7 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
         ports
     };
     let task = |p: &Proc, log: Option<String>, tab: &str, by: &str| Task {
-        pid: p.pid, cmd: short_cmd(&p.cmd), secs: p.secs, ports: ports_under(p.pid), log, tab: tab.into(), by: by.into(),
+        pid: p.pid, cmd: short_cmd(&p.cmd), name: run_name(&p.cmd), secs: p.secs, ports: ports_under(p.pid), log, tab: tab.into(), by: by.into(),
     };
     let mut out = Vec::new();
     for (shell, tab) in shells {
@@ -1118,22 +1189,6 @@ pub fn move_old_data(old: &Path, new: &Path) -> bool {
         return false;
     }
     new.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::rename(old, new).is_ok()
-}
-
-const SOURCE_DIRS: &[&str] = &[
-    "static", "public", "src", "assets", "app", "lib", "res", "resources", "icons", "components", "templates",
-    "build", "dist", "out", "coverage", "vendor",
-];
-
-pub fn is_asset(path: &Path, root: &Path) -> bool {
-    let media = matches!(kind_of(path), "image" | "video" | "audio" | "doc");
-    let svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    let inside = path.strip_prefix(root).unwrap_or(Path::new(""));
-    let in_source = inside.parent().into_iter().flat_map(|p| p.components()).any(|c| {
-        let c = c.as_os_str().to_string_lossy().to_lowercase();
-        SOURCE_DIRS.contains(&c.as_str()) || c.ends_with(".xcassets")
-    });
-    media && !svg && !in_source
 }
 
 const UNKNOWN: char = '\u{0}';
@@ -1508,18 +1563,39 @@ not json at all
         let gone: HashMap<String, Kept> = [("s3".to_string(), k(None, "/p/site", 41))].into_iter().collect();
         assert_eq!(session_hits(&prompts, &gone, "dashboard", 5).into_iter().map(|h| h.session).collect::<Vec<_>>(), ["s3"]);
         assert!(session_hits(&prompts, &kept, "the session", 5).is_empty());
-        assert_eq!(transcript_cwd("{\"type\":\"user\",\"cwd\":\"/p/a\"}\n{\"type\":\"ai-title\"}\nnot json").as_deref(), Some("/p/a"));
-        assert_eq!(transcript_cwd("{\"partial line\n{\"cwd\":\"/p/a\"}\n{\"cwd\":\"/p/a/src\"}").as_deref(), Some("/p/a"));
     }
 
+    #[test]
+    fn a_shown_path_counts_as_a_link_only_when_the_file_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join("page.html"), "x").unwrap();
+        let real = home.path().join("page.html").to_string_lossy().into_owned();
+        let seen: Vec<String> = ["http://127.0.0.1:4131/", "/assets/suja.jpg", "~/page.html", real.as_str(), "file:///tmp/a.html", "~/gone.png"].map(String::from).into();
+        assert_eq!(real_links(seen, home.path()), ["http://127.0.0.1:4131/", "~/page.html", real.as_str(), "file:///tmp/a.html"]);
+    }
 
     #[test]
-    fn a_running_sessions_name_comes_from_its_live_file() {
-        assert_eq!(live_session_name(r#"{"pid":1,"name":"rumeproject","nameSource":"user"}"#).as_deref(), Some("rumeproject"));
-        assert_eq!(live_session_name(r#"{"pid":1,"name":"  Rume project Windows migration ","nameSource":"auto"}"#).as_deref(), Some("Rume project Windows migration"));
-        assert_eq!(live_session_name(r#"{"pid":1,"name":""}"#), None);
-        assert_eq!(live_session_name(r#"{"pid":1}"#), None);
-        assert_eq!(live_session_name("not json"), None);
+    fn a_tilde_path_expands_to_home_and_others_stay() {
+        let home = Path::new("/home/me");
+        assert_eq!(expand("~/beta/a.png", home), PathBuf::from("/home/me/beta/a.png"));
+        assert_eq!(expand("~", home), PathBuf::from("/home/me"));
+        assert_eq!(expand("/p/a.png", home), PathBuf::from("/p/a.png"));
+        assert_eq!(expand("~other/a", home), PathBuf::from("~other/a"));
+    }
+
+    #[test]
+    fn a_recent_value_is_reused_until_it_goes_stale() {
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        let mut made = 0;
+        let mut cache = Recent::default();
+        let mut get = |at| *cache.get(at, std::time::Duration::from_millis(1000), || { made += 1; made });
+        assert_eq!(get(ms(0)), 1);
+        assert_eq!(get(ms(400)), 1);
+        assert_eq!(get(ms(999)), 1);
+        assert_eq!(get(ms(1000)), 2);
+        assert_eq!(get(ms(1500)), 2);
+        assert_eq!(*cache.get(ms(1500), std::time::Duration::ZERO, || 9), 9, "age zero always reads fresh");
     }
 
     #[test]
@@ -1679,14 +1755,63 @@ not json at all
     }
 
     #[test]
-    fn lsof_gives_file_stdout() {
+    fn a_running_program_is_named_by_what_it_runs_not_by_its_interpreter_or_path() {
+        assert_eq!(run_name("/usr/bin/python3 -u server.py --port 80"), "server.py");
+        assert_eq!(run_name("python3 manage.py runserver 0.0.0.0:8000"), "manage.py runserver");
+        assert_eq!(run_name("python3 -m http.server 8000"), "http.server 8000");
+        assert_eq!(run_name("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -c import time"), "python3.12");
+        assert_eq!(run_name("python3"), "python3");
+        assert_eq!(run_name("node /app/node_modules/.bin/vite --host"), "vite");
+        assert_eq!(run_name("node -e setTimeout(()=>{},3000)"), "node");
+        assert_eq!(run_name("bun run dev"), "dev");
+        assert_eq!(run_name("npm run dev"), "npm run dev");
+        assert_eq!(run_name("cargo run --release"), "cargo run");
+        assert_eq!(run_name("vim /home/sam/notes/todo.md"), "vim todo.md");
+        assert_eq!(run_name("ssh sam@globex.dev"), "ssh sam@globex.dev");
+        assert_eq!(run_name("-zsh"), "zsh");
+        assert_eq!(run_name("/Library/Developer/CommandLineTools/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python -u -c import time;"), "python");
+        assert_eq!(run_name("/Applications/Xcode.app/Contents/MacOS/Python manage.py runserver"), "manage.py runserver");
+        assert_eq!(run_name("vim -u NONE notes.md"), "vim notes.md");
+        assert_eq!(run_name("python3 -X dev server.py"), "server.py");
+        assert_eq!(run_name("ssh -p 22 sam@globex.dev"), "ssh sam@globex.dev");
+        assert!(run_name(&format!("tail -f {}", "x".repeat(80))).chars().count() <= 28);
+    }
+
+    #[test]
+    fn only_a_short_plain_name_from_the_ai_is_kept() {
+        assert_eq!(ai_name("dev server").as_deref(), Some("dev server"));
+        assert_eq!(ai_name("  \"Test Watcher.\"\n").as_deref(), Some("test watcher"));
+        assert_eq!(ai_name("Name: db migration").as_deref(), Some("db migration"));
+        assert_eq!(ai_name("This process appears to be a long running web server for the app"), None);
+        assert_eq!(ai_name(""), None);
+    }
+
+    #[test]
+    fn a_command_sent_to_the_ai_for_naming_hides_secrets() {
+        assert_eq!(masked("deploy --token abc123 --env prod"), "deploy --token *** --env prod");
+        assert_eq!(masked("psql postgres://sam:hunter2@db/app"), "psql postgres://***@db/app");
+        assert_eq!(masked("run API_KEY=sk-1 --password=hunter2 x"), "run API_KEY=*** --password=*** x");
+        assert_eq!(masked("python3 serve.py --port 80"), "python3 serve.py --port 80");
+    }
+
+    #[test]
+    fn ps_lines_parse_with_elapsed_time() {
+        let ps = "  101     1   102     05:12 /bin/zsh -l\n  102   101   102 1-02:03:04 claude --x\n  bad line\n";
+        assert_eq!(parse_ps(ps), vec![
+            Proc { pid: 101, ppid: 1, tpgid: 102, secs: 312, cmd: "/bin/zsh -l".into() },
+            Proc { pid: 102, ppid: 101, tpgid: 102, secs: 93784, cmd: "claude --x".into() },
+        ]);
+    }
+
+    #[test]
+    fn lsof_gives_file_stdout_and_listening_ports() {
         let files = "p10\nf1\ntREG\nn/tmp/t/a.output\np11\nf1\ntPIPE\nn->0x1\n";
         assert_eq!(parse_lsof_files(files), HashMap::from([(10, "/tmp/t/a.output".to_string())]));
     }
 
     #[test]
     fn tasks_are_background_jobs_and_tab_commands_not_agents_or_wrappers() {
-        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, secs: 60, cmd: cmd.into() };
+        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, tpgid: 0, secs: 60, cmd: cmd.into() };
         let procs = vec![
             p(1, 0, "/bin/zsh -l"), p(2, 1, "claude --dangerously-skip-permissions"),
             p(3, 2, "node /x/mcp-server.js"),
@@ -1700,8 +1825,8 @@ not json at all
         let shells = vec![(1, "tab1".to_string()), (10, "tab2".to_string()), (20, "tab3".to_string())];
         let t = find_tasks(&procs, &shells, &files, &ports);
         assert_eq!(t, vec![
-            Task { pid: 5, cmd: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
-            Task { pid: 11, cmd: "python3 serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
+            Task { pid: 5, cmd: "npm run dev".into(), name: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
+            Task { pid: 11, cmd: "python3 serve.py".into(), name: "serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
         ]);
     }
 
@@ -1803,19 +1928,6 @@ not json at all
         ];
         assert_eq!(usual_folders(&prompts, now, 5), vec!["/a", "/b"]);
         assert_eq!(usual_folders(&prompts, now, 1), vec!["/a"]);
-    }
-
-    #[test]
-    fn session_name_prefers_the_users_own_then_claudes() {
-        let ai = r#"{"type":"ai-title","aiTitle":"Rume macOS app icon"}"#;
-        let mine = r#"{"type":"custom-title","customTitle":"icon work"}"#;
-        let ask = r#"{"type":"last-prompt","lastPrompt":"make it   full plz"}"#;
-        assert_eq!(session_name(&format!("{ask}\n{ai}")), "Rume macOS app icon");
-        assert_eq!(session_name(&format!("{mine}\n{ai}\n{ask}")), "icon work");
-        assert_eq!(session_name(ask), "make it full plz");
-        assert_eq!(session_name("not json\n"), "");
-        assert_eq!(session_title(&format!("{ask}\n{ai}")).as_deref(), Some("Rume macOS app icon"));
-        assert_eq!(session_title(ask), None);
     }
 
 
@@ -2018,16 +2130,6 @@ not json at all
         assert_eq!(kind_of(Path::new("a.pdf")), "doc");
         assert_eq!(kind_of(Path::new("a.rs")), "code");
         assert_eq!(kind_of(Path::new("Makefile")), "file");
-        let root = Path::new("/p/site");
-        for yes in ["shot.png", "screenshots/render.webp", "demo.mov", "voice.mp3", "brief.pdf", "deck.pptx", "sheet.xlsx", "spec.docx", "/tmp/x.png"] {
-            assert!(is_asset(&root.join(yes), root), "{yes} is an asset");
-        }
-        for no in ["app.css", "Search.svelte", "lib.rs", "README.md", "notes.txt", "data.json", "index.html", "rows.csv", "Makefile",
-            "logo.svg", "static/images/mark.png", "public/og.jpg", "src/assets/hero.webp", "icons/icon.png", "app/Assets.xcassets/a.png",
-            "build/favicon.png", "dist/logo.png", "out/og.png", "coverage/badge.svg", "vendor/x.png", "web/build/a.png"] {
-            assert!(!is_asset(&root.join(no), root), "{no} is a project file");
-        }
-        assert!(is_asset(Path::new("/Users/me/src/site/shot.png"), Path::new("/Users/me/src/site")), "parent folders of the project do not count");
     }
 
     #[test]

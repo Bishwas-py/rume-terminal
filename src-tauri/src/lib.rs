@@ -1,19 +1,31 @@
+mod agents;
 mod answer;
+mod ask;
+mod commands;
 mod core;
 mod harness;
+mod files;
 mod intent;
 mod os;
 
 use os::{Shell, Slash};
-use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_asset, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, printed_paths, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
+mod pty;
+mod themes;
+mod transcript;
+
+use agents::{live_agent, procs, shell_of};
+use files::project_files;
+use ask::{ask_harness, bullets, harness};
+
+use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, parse_ps, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
 use notify::{EventKind, RecursiveMode, Watcher};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -22,10 +34,11 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     line: String,
+    folder: String,
 }
 
-fn folder_of(id: &str) -> &str {
-    id.split('\u{1}').next().unwrap_or(id)
+fn tab_folder(st: &App, id: &str) -> String {
+    st.sessions.lock().unwrap().get(id).map_or_else(|| id.split('\u{1}').next().unwrap_or(id).to_string(), |s| s.folder.clone())
 }
 
 #[derive(Default)]
@@ -71,7 +84,7 @@ fn fresh_prompts(st: &App) {
 fn kept_sessions(st: &App) -> HashMap<String, core::Kept> {
     let h = home();
     let mut cache = st.titles.lock().unwrap();
-    harness::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect()
+    harness::newest_each(harness::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect::<Vec<_>>())
 }
 
 fn recent_commands(st: &App, bin: &str) -> Vec<String> {
@@ -162,44 +175,8 @@ struct Saved {
     lost: Vec<String>,
 }
 
-const BUILT_IN: &[(&str, &str)] = &[
-    ("system.css", include_str!("../themes/system.css")),
-    ("paper.css", include_str!("../themes/paper.css")),
-    ("night.css", include_str!("../themes/night.css")),
-    ("focus.css", include_str!("../themes/focus.css")),
-];
-
-const GUIDE: &str = include_str!("../themes/GUIDE.md");
-
 fn notes_files() -> Vec<&'static str> {
     std::iter::once("AGENTS.md").chain(harness::notes_files()).collect()
-}
-
-#[derive(Serialize)]
-struct Themes {
-    dir: String,
-    list: Vec<String>,
-    current: String,
-}
-
-fn themes_dir(app: &AppHandle) -> PathBuf {
-    let dir = saved_path(app).with_file_name("themes");
-    let _ = std::fs::create_dir_all(&dir);
-    for (name, body) in BUILT_IN.iter().copied().chain(notes_files().into_iter().map(|n| (n, GUIDE))) {
-        let p = dir.join(name);
-        if std::fs::read_to_string(&p).ok().as_deref() != Some(body) {
-            let _ = std::fs::write(p, body);
-        }
-    }
-    dir
-}
-
-fn theme_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let clean: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
-    if clean.is_empty() {
-        return Err("a theme needs a name".into());
-    }
-    Ok(themes_dir(app).join(format!("{clean}.css")))
 }
 
 #[derive(Serialize)]
@@ -335,91 +312,6 @@ fn bin_dirs() -> Vec<PathBuf> {
 }
 
 // ponytail: the first installed agent that can answer, in registry order; true "last used" needs per-session tracking of which agent ran.
-fn harness() -> String {
-    harness::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())
-}
-
-fn harness_args(h: &str) -> Vec<&'static str> {
-    harness::named(h).map(|x| x.ask.to_vec()).unwrap_or_default()
-}
-
-fn answer_args(h: &str) -> Vec<&'static str> {
-    harness::named(h).map(|x| x.answer.to_vec()).unwrap_or_default()
-}
-
-fn answering() -> impl Iterator<Item = &'static harness::Harness> {
-    harness::ALL.iter().filter(|h| !h.ask.is_empty())
-}
-
-fn answers(bin: &Path, args: &[&str], prompt: &str, limit: std::time::Duration) -> bool {
-    let Ok(mut child) = os::command(bin).args(args)
-        .env("PATH", std::env::join_paths(bin_dirs()).unwrap_or_default())
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
-        .spawn() else { return false };
-    if let Some(mut i) = child.stdin.take() {
-        let _ = i.write_all(prompt.as_bytes());
-    }
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) => {
-                let mut out = String::new();
-                let _ = child.stdout.take().map(|mut o| std::io::Read::read_to_string(&mut o, &mut out));
-                return s.success() && !out.trim().is_empty();
-            }
-            Ok(None) if start.elapsed() < limit => std::thread::sleep(std::time::Duration::from_millis(100)),
-            _ => { let _ = child.kill(); return false; }
-        }
-    }
-}
-
-#[tauri::command]
-async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, ()> {
-    if let Some(r) = st.ready.lock().unwrap().clone() {
-        return Ok(r);
-    }
-    let found = tauri::async_runtime::spawn_blocking(|| {
-        let dirs = bin_dirs();
-        answering().find(|h| find_bin(h.bin, &dirs).is_some_and(|b| answers(&b, h.ask, "Reply with the single word: ok", std::time::Duration::from_secs(40)))).map(|h| h.bin.to_string())
-    }).await.unwrap_or(None);
-    *st.ready.lock().unwrap() = Some(found.clone());
-    Ok(found)
-}
-
-fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
-    let dirs = bin_dirs();
-    let bin = find_bin(h, &dirs).ok_or_else(|| format!("{h} is not installed"))?;
-    let mut child = os::command(bin)
-        .args(args)
-        .env("PATH", std::env::join_paths(&dirs).unwrap_or_default())
-        .current_dir(home())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| short_error(h, &e.to_string()))?;
-    child.stdin.take().ok_or("no stdin")?.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
-    let out = child.wait_with_output().map_err(|e| short_error(h, &e.to_string()))?;
-    if !out.status.success() {
-        return Err(short_error(h, &String::from_utf8_lossy(&out.stderr)));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>) -> Result<String, String> {
-    run_harness(h, prompt, &args_for(h)).or_else(|first| {
-        answering().filter(|o| o.bin != h).find_map(|o| run_harness(o.bin, prompt, &args_for(o.bin)).ok()).ok_or(first)
-    })
-}
-
-fn ask_harness(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, harness_args)
-}
-
-fn ask_only(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, answer_args)
-}
-
 #[tauri::command]
 fn load(app: AppHandle, st: State<App>) -> Loaded {
     let mut saved = read_saved(&app);
@@ -658,9 +550,9 @@ fn picks_for(st: &App, folder: &str, prev: Option<&str>) -> Vec<Pick> {
 
 #[tauri::command]
 fn suggest_now(st: State<App>, id: String) -> Vec<Pick> {
-    let folder = folder_of(&id);
-    let prev = st.last_cmd.lock().unwrap().get(folder).cloned();
-    picks_for(&st, folder, prev.as_deref())
+    let folder = tab_folder(&st, &id);
+    let prev = st.last_cmd.lock().unwrap().get(&folder).cloned();
+    picks_for(&st, &folder, prev.as_deref())
 }
 
 #[tauri::command]
@@ -683,60 +575,6 @@ fn save_log(app: AppHandle, log: Vec<Entry>) -> Result<(), String> {
     let mut s = read_saved(&app);
     s.log = log;
     write_saved(&app, &s)
-}
-
-#[tauri::command]
-fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
-    let dir = themes_dir(&app);
-    let mut list: Vec<String> = std::fs::read_dir(&dir)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".css").map(String::from))
-        .collect();
-    list.sort();
-    if let Some(i) = list.iter().position(|n| n == "system") {
-        let s = list.remove(i);
-        list.insert(0, s);
-    }
-    let mut ws = st.watchers.lock().unwrap();
-    if !ws.contains_key("\0themes") {
-        let app2 = app.clone();
-        let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(ev) = res else { return };
-            for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
-                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.slash()));
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        w.watch(&dir, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
-        ws.insert("\0themes".into(), w);
-    }
-    let current = read_saved(&app).theme;
-    let current = if list.contains(&current) { current } else { "system".into() };
-    Ok(Themes { dir: dir.slash(), list, current })
-}
-
-#[tauri::command]
-fn theme_css(app: AppHandle, name: String) -> String {
-    theme_file(&app, &name).ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
-}
-
-#[tauri::command]
-fn set_theme(app: AppHandle, name: String) -> Result<(), String> {
-    let mut s = read_saved(&app);
-    s.theme = name;
-    write_saved(&app, &s)
-}
-
-#[tauri::command]
-fn copy_theme(app: AppHandle, from: String, name: String) -> Result<String, String> {
-    let to = theme_file(&app, &name)?;
-    if to.exists() {
-        return Err(format!("{name} already exists"));
-    }
-    let body = std::fs::read_to_string(theme_file(&app, &from)?).unwrap_or_default();
-    std::fs::write(&to, format!("/* {name}, started from {from}. */\n{body}")).map_err(|e| e.to_string())?;
-    Ok(to.file_stem().unwrap_or_default().slash())
 }
 
 static QUESTIONS: std::sync::OnceLock<intent::Matcher> = std::sync::OnceLock::new();
@@ -779,50 +617,10 @@ async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, 
     .flatten()
 }
 
-#[tauri::command]
-fn phrases(app: AppHandle, scope: String) -> Vec<String> {
-    match scope.as_str() {
-        "settings" => intent::SETTINGS_SAYS.iter().map(|s| s.to_string()).collect(),
-        "command" => matcher(&app).lock().unwrap().phrases().into_iter().map(|(_, s)| s).collect(),
-        _ => Vec::new(),
-    }
-}
 
 #[tauri::command]
 fn quit_now(app: AppHandle) {
     app.exit(0);
-}
-
-#[tauri::command]
-fn colors() -> Vec<(String, String, String)> {
-    intent::COLORS.iter().filter(|(n, _, _)| *n != "grey").map(|(n, d, l)| (n.to_string(), d.to_string(), l.to_string())).collect()
-}
-
-#[tauri::command]
-fn tint(app: AppHandle, bg: String) -> Result<String, String> {
-    let h = bg.trim_start_matches('#');
-    let full: String = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_string() };
-    let ch = |i: usize| u8::from_str_radix(full.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64;
-    let dark = (0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4)) / 255.0 < 0.5;
-    let fg = if dark { "#e6e8eb" } else { "#1d1d1f" };
-    let css = theme_from("tint", &format!("background = #{full}\nforeground = {fg}\n")).ok_or("not a color Rume can use")?;
-    std::fs::write(theme_file(&app, "tint")?, css).map_err(|e| e.to_string())?;
-    Ok("tint".into())
-}
-
-#[tauri::command]
-fn install_theme(app: AppHandle, path: String) -> Result<String, String> {
-    let from = Path::new(&path);
-    let stem = from.file_stem().and_then(|s| s.to_str()).ok_or("not a file")?;
-    let to = theme_file(&app, stem)?;
-    if from.extension().is_some_and(|e| e.eq_ignore_ascii_case("css")) {
-        std::fs::copy(from, &to).map_err(|e| e.to_string())?;
-    } else {
-        let text = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
-        let css = theme_from(stem, &text).ok_or("not a theme Rume can read")?;
-        std::fs::write(&to, css).map_err(|e| e.to_string())?;
-    }
-    Ok(to.file_stem().unwrap_or_default().slash())
 }
 
 #[tauri::command]
@@ -928,8 +726,9 @@ async fn command_for(request: String, folder: String, projects: Vec<String>, see
     let folder = or_home(folder);
     let reply =tauri::async_runtime::spawn_blocking(move || {
         let list: String = projects.iter().take(60).map(|p| format!("- {} ({}) {p}\n", name_of(p), category(Path::new(p)))).collect();
+        let seen = core::real_links(seen, &home());
         let seen = if seen.is_empty() { String::new() } else {
-            format!("Links and files recently shown in their terminal, newest last. Use one only when the request clearly refers to something shown there (the preview, that page, that link); otherwise ignore this list:\n{}\n\n", seen.iter().map(|s| format!("- {s}\n")).collect::<String>())
+            format!("Links and files recently shown in their terminal, newest last. Use one only when the request clearly refers to something shown there (the preview, that page, that link); otherwise ignore this list:\n{}\n\n", bullets(&seen))
         };
         let here = folder_context(Path::new(&folder));
         let (machine, sh, launch) = (os::MACHINE, shell_name(), os::launch_hint(os::WINDOWS));
@@ -952,93 +751,6 @@ async fn command_for(request: String, folder: String, projects: Vec<String>, see
     .map_err(|e| e.to_string())??;
     let cmd = bare_command(&reply);
     if cmd.is_empty() { Err("no command came back".into()) } else { Ok((cmd.clone(), needs_ok(&cmd))) }
-}
-
-static MATCHER: std::sync::OnceLock<Mutex<intent::Matcher>> = std::sync::OnceLock::new();
-
-fn taught_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("taught.json")
-}
-
-fn read_taught(app: &AppHandle) -> Vec<(String, String)> {
-    std::fs::read_to_string(taught_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-}
-
-fn matcher(app: &AppHandle) -> &'static Mutex<intent::Matcher> {
-    MATCHER.get_or_init(|| Mutex::new(intent::Matcher::with(&read_taught(app))))
-}
-
-fn here_for(dir: &Path, projects: Vec<String>, seen: Vec<String>) -> intent::Here {
-    let git = git_in(dir);
-    let repo = !git(&["rev-parse", "--git-dir"]).is_empty();
-    let listening = os::listening();
-    let cwds = os::cwd_of(&listening.keys().copied().collect::<Vec<_>>());
-    let (h, here) = (home().slash(), dir.slash());
-    let mut ports: Vec<(bool, u16)> = listening.iter()
-        .filter_map(|(pid, ps)| cwds.get(pid).filter(|c| Path::new(c).starts_with(&h) && **c != h).map(|c| { let away = !Path::new(c).starts_with(&here); ps.iter().map(move |p| (away, *p)) }))
-        .flatten().collect();
-    ports.sort();
-    ports.dedup_by_key(|p| p.1);
-    intent::Here {
-        win: os::WINDOWS,
-        folder: here.clone(),
-        git: self::git().is_some(),
-        repo,
-        branch: if repo { git(&["branch", "--show-current"]) } else { String::new() },
-        upstream: repo && !git(&["rev-parse", "--abbrev-ref", "@{u}"]).is_empty(),
-        remote: if repo { git(&["remote", "get-url", "origin"]) } else { String::new() },
-        dirty: if repo { git(&["status", "--porcelain"]).lines().filter_map(|l| l.get(3..)).map(|p| p.rsplit(" -> ").next().unwrap_or(p).trim_matches('"').to_string()).collect() } else { Vec::new() },
-        branches: if repo { git(&["branch", "--format=%(refname:short)"]).lines().map(str::to_string).collect() } else { Vec::new() },
-        tools: project_tools(dir),
-        ports: ports.into_iter().map(|p| p.1).collect(),
-        seen,
-        apps: os::apps(),
-        projects,
-    }
-}
-
-#[derive(Serialize)]
-struct Understood {
-    id: String,
-    act: Option<intent::Act>,
-    unsure: Vec<intent::Ranked>,
-}
-
-#[tauri::command]
-fn is_action(app: AppHandle, query: String) -> Option<&'static str> {
-    if intent::settings_patch(&query, &serde_json::json!({}), &[]).is_some_and(|p| p.as_object().is_some_and(|o| !o.is_empty())) {
-        return Some("settings");
-    }
-    (intent::imperative(&query) || matcher(&app).lock().unwrap().pick(&query).is_ok()).then_some("command")
-}
-
-#[tauri::command]
-async fn understand(app: AppHandle, request: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<Understood, String> {
-    let dir = PathBuf::from(or_home(folder));
-    tauri::async_runtime::spawn_blocking(move || {
-        let picked = matcher(&app).lock().unwrap().pick(&request);
-        match picked {
-            Ok(r) => Understood { act: Some(intent::resolve(&r.id, &request, &here_for(&dir, projects, seen))), id: r.id, unsure: Vec::new() },
-            Err(unsure) => Understood { id: String::new(), act: None, unsure },
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn teach(app: AppHandle, request: String, id: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<intent::Act, String> {
-    let dir = PathBuf::from(or_home(folder));
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut taught = read_taught(&app);
-        taught.retain(|(t, _)| t != &request);
-        taught.push((request.clone(), id.clone()));
-        let _ = std::fs::write(taught_path(&app), serde_json::to_string(&taught).unwrap_or_default());
-        *matcher(&app).lock().unwrap() = intent::Matcher::with(&taught);
-        intent::resolve(&id, &request, &here_for(&dir, projects, seen))
-    })
-    .await
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1233,13 +945,14 @@ struct Settings {
     font: String,
     suggest_on_open: bool,
     prompt_row: bool,
+    combined_tabs: bool,
     ai: bool,
     bg: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: Default::default(), font: String::new(), suggest_on_open: true, prompt_row: true, ai: true, bg: String::new() }
+        Settings { see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: Default::default(), font: String::new(), suggest_on_open: true, prompt_row: true, combined_tabs: false, ai: true, bg: String::new() }
     }
 }
 
@@ -1310,6 +1023,7 @@ async fn tune(request: String, current: serde_json::Value, themes: Vec<String>, 
          Meanings: see_through is how much of the blurred desktop shows through, in percent (0 to 60, a bit is about 15); \
          font_size is in px (0 means the theme default, normal is 13); font is a monospace font name (empty means the theme default); \
          suggest_on_open shows command suggestions when a tab opens; prompt_row draws the project row above the prompt; \
+         combined_tabs puts every project's sessions in one tab bar, so ⌘1 to ⌘9 reach any session; \
          theme is one of {themes:?}; folders and log show or hide the side panels; ai turns the AI helper on or off; \
          bg is a background color as #rrggbb, used when they ask for a color (pick a calm shade that keeps text readable).\n\
          The user asks: \"{request}\"\n\
@@ -1404,198 +1118,83 @@ async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: S
     Extra { pr, about }
 }
 
-fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
-    let mut ws = st.watchers.lock().unwrap();
-    if ws.contains_key(folder) {
-        return Ok(());
-    }
-    let (app2, root, cmds) = (app.clone(), PathBuf::from(folder), st.last_cmd.clone());
-    let key = folder.to_string();
-    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(ev) = res else { return };
-        if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
-            return;
-        }
-        for p in ev.paths {
-            let Ok(rel) = p.strip_prefix(&root) else { continue };
-            if is_ignored(rel) || !p.is_file() {
-                continue;
-            }
-            let name = name_of(&p.slash());
-            let low = name.to_lowercase();
-            if low.contains("icon") || low.contains("logo") || low.contains("favicon") {
-                if let Some(i) = find_icon(&root) {
-                    let _ = app2.emit("icon", (&key, i.slash()));
-                }
-            }
-            if !is_asset(&p, &root) {
-                continue;
-            }
-            let a = Asset {
-                folder: key.clone(),
-                path: p.slash(),
-                name,
-                kind: kind_of(&p).into(),
-                size: std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
-                at: now(),
-                by: cmds.lock().unwrap().get(&key).cloned().unwrap_or_default(),
-            };
-            let _ = app2.emit("asset", a);
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    w.watch(Path::new(folder), RecursiveMode::Recursive).map_err(|e| e.to_string())?;
-    ws.insert(folder.to_string(), w);
-    Ok(())
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-#[tauri::command]
-fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, rows: u16) -> Result<Vec<Pick>, String> {
-    if st.sessions.lock().unwrap().contains_key(&id) {
-        return Ok(vec![]);
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, text: &str, key: &str| MenuItemBuilder::with_id(id, text).accelerator(key).build(app);
+    let app_menu = SubmenuBuilder::new(app, "Rume")
+        .about(None)
+        .separator()
+        .item(&item("settings", "Settings…", "CmdOrCtrl+,")?)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .item(&item("quit", "Quit Rume", "CmdOrCtrl+Q")?)
+        .build()?;
+    let shell = SubmenuBuilder::new(app, "Shell")
+        .item(&item("new_tab", "New Tab", "CmdOrCtrl+T")?)
+        .item(&item("browse", "Open Project…", "CmdOrCtrl+O")?)
+        .item(&item("open_folder", "Open Folder…", "CmdOrCtrl+Shift+O")?)
+        .item(&item("reveal", "Show Folder in Finder", "CmdOrCtrl+Alt+R")?)
+        .item(&item("hide_folder", "Remove Folder from Sidebar", "CmdOrCtrl+Alt+Backspace")?)
+        .separator()
+        .item(&item("close_tab", "Close Tab", "CmdOrCtrl+W")?)
+        .separator()
+        .item(&item("interrupt", "Send Interrupt", "CmdOrCtrl+.")?)
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .item(&item("select_all", "Select All", "CmdOrCtrl+A")?)
+        .separator()
+        .item(&item("find", "Find…", "CmdOrCtrl+F")?)
+        .item(&item("find_sel", "Use Selection for Find", "CmdOrCtrl+E")?)
+        .separator()
+        .item(&item("keep", "Keep Selection in Log", "CmdOrCtrl+L")?)
+        .item(&item("clear", "Clear Scrollback", "CmdOrCtrl+Alt+K")?)
+        .build()?;
+    let view = SubmenuBuilder::new(app, "View")
+        .item(&item("search", "Search Everything…", "CmdOrCtrl+K")?)
+        .item(&item("suggest", "Suggest Commands", "CmdOrCtrl+J")?)
+        .separator()
+        .item(&item("toggle_nav", "Show or Hide Folders", "CmdOrCtrl+B")?)
+        .item(&item("toggle_aside", "Show or Hide Log", "CmdOrCtrl+Alt+B")?)
+        .separator()
+        .item(&item("bigger", "Bigger", "CmdOrCtrl+=")?)
+        .item(&item("smaller", "Smaller", "CmdOrCtrl+-")?)
+        .item(&item("actual", "Actual Size", "CmdOrCtrl+0")?)
+        .separator()
+        .item(&item("top", "Scroll to Top", "CmdOrCtrl+Home")?)
+        .item(&item("bottom", "Scroll to Bottom", "CmdOrCtrl+End")?)
+        .item(&item("page_up", "Page Up", "CmdOrCtrl+PageUp")?)
+        .item(&item("page_down", "Page Down", "CmdOrCtrl+PageDown")?)
+        .separator()
+        .fullscreen()
+        .build()?;
+    let mut window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .separator()
+        .item(&item("next_tab", "Show Next Tab", "CmdOrCtrl+Shift+]")?)
+        .item(&item("prev_tab", "Show Previous Tab", "CmdOrCtrl+Shift+[")?)
+        .separator();
+    for n in 1..=9 {
+        window = window.item(&item(&format!("tab_{n}"), &format!("Tab {n}"), &format!("CmdOrCtrl+{n}"))?);
     }
-    let pair = native_pty_system()
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-        .map_err(|e| e.to_string())?;
-    let sh = shell();
-    let mut cmd = CommandBuilder::new(&sh);
-    let folder = folder_of(&id).to_string();
-    let cwd = nearest_dir(Path::new(&folder));
-    if cwd != Path::new(&folder) {
-        cmd.env("RUME_GONE", &folder);
-    }
-    cmd.cwd(&cwd);
-    cmd.env("RUME_GIT", git().map(|p| p.slash()).unwrap_or_default());
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "rume");
-    // Rume lists the folders itself, so shells open one level down and skip login greetings guarded on SHLVL 1.
-    cmd.env("SHLVL", "1");
-    let kind = Shell::of(&sh);
-    let dir = saved_path(&app).with_file_name("shell");
-    let ready = !kind.files().is_empty() && std::fs::create_dir_all(&dir).is_ok() && kind.files().iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok());
-    let dir = ready.then_some(dir.as_path());
-    cmd.args(kind.args(dir));
-    for (k, v) in kind.env(dir) {
-        cmd.env(k, v);
-    }
-    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-    let (app2, id2) = (app.clone(), id.clone());
-    let (asset_folder, cmds) = (folder.clone(), st.last_cmd.clone());
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 16384];
-        let mut carry: Vec<u8> = Vec::new();
-        let mut seen: std::collections::HashSet<String> = Default::default();
-        let mut tail = String::new();
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            carry.extend_from_slice(&buf[..n]);
-            let upto = match std::str::from_utf8(&carry) {
-                Ok(_) => carry.len(),
-                Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                Err(_) => carry.len(),
-            };
-            let text = String::from_utf8_lossy(&carry[..upto]).into_owned();
-            carry.drain(..upto);
-            tail.push_str(&text);
-            for p in printed_paths(&tail) {
-                let full = p.strip_prefix("~/").map(|r| home().join(r)).unwrap_or_else(|| PathBuf::from(&p));
-                let full = std::fs::canonicalize(&full).unwrap_or(full);
-                let key = full.slash();
-                let Ok(meta) = std::fs::metadata(&full) else { continue };
-                let fresh = meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() < 600);
-                if !meta.is_file() || !fresh || !is_asset(&full, Path::new(&asset_folder)) || !seen.insert(key.clone()) {
-                    continue;
-                }
-                let _ = app2.emit("asset", Asset {
-                    folder: asset_folder.clone(),
-                    name: name_of(&key),
-                    kind: kind_of(&full).into(),
-                    size: meta.len(),
-                    at: now(),
-                    by: cmds.lock().unwrap().get(&asset_folder).cloned().unwrap_or_default(),
-                    path: key,
-                });
-            }
-            if tail.len() > 512 {
-                let cut = tail.char_indices().map(|(i, _)| i).find(|&i| i >= tail.len() - 512).unwrap_or(0);
-                tail.drain(..cut);
-            }
-            let _ = app2.emit("pty", (&id2, text));
-        }
-        let _ = app2.emit("pty-exit", &id2);
-    });
-    st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new() });
-    watch(&app, &st, &folder)?;
-    let picks = picks_for(&st, &folder, None);
-    record(&app, &st, &folder, None);
-    Ok(picks)
-}
-
-#[tauri::command]
-fn pty_write(app: AppHandle, st: State<App>, id: String, data: String) -> Result<(), String> {
-    let mut ss = st.sessions.lock().unwrap();
-    let s = ss.get_mut(&id).ok_or("no session")?;
-    let cmd = feed_input(&mut s.line, &data);
-    s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-    drop(ss);
-    if let Some(cmd) = cmd {
-        let folder = folder_of(&id);
-        st.last_cmd.lock().unwrap().insert(folder.to_string(), cmd.clone());
-        record(&app, &st, folder, Some(cmd.clone()));
-        let _ = app.emit("command", (&id, cmd));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn pty_resize(st: State<App>, id: String, cols: u16, rows: u16) -> Result<(), String> {
-    let ss = st.sessions.lock().unwrap();
-    let s = ss.get(&id).ok_or("no session")?;
-    s.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn pty_close(st: State<App>, id: String) {
-    let mut ss = st.sessions.lock().unwrap();
-    if let Some(mut s) = ss.remove(&id) {
-        let _ = s.child.kill();
-    }
-    let folder = folder_of(&id);
-    if !ss.keys().any(|k| folder_of(k) == folder) {
-        st.watchers.lock().unwrap().remove(folder);
-    }
-}
-
-fn menu<'a>(app: &'a AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    type Sub<'a> = SubmenuBuilder<'a, tauri::Wry, AppHandle>;
-    let keys = os::keys();
-    let item = |id: &str| {
-        let (_, label, accel) = keys.iter().find(|k| k.0 == id).expect("every menu id is in os::KEYS");
-        MenuItemBuilder::with_id(id, label).accelerator(accel).build(app)
-    };
-    let add = |mut sub: Sub<'a>, ids: &[&str]| -> tauri::Result<Sub<'a>> {
-        for id in ids {
-            sub = if *id == "-" { sub.separator() } else { sub.item(&item(id)?) };
-        }
-        Ok(sub)
-    };
-    let app_menu = add(SubmenuBuilder::new(app, "Rume").about(None).separator(), &["settings"])?
-        .separator().services().separator().hide().hide_others().show_all().separator()
-        .item(&item("quit")?).build()?;
-    let shell = add(SubmenuBuilder::new(app, "Shell"), &["new_tab", "browse", "open_folder", "reveal", "hide_folder", "-", "close_tab", "-", "interrupt"])?.build()?;
-    let edit = add(SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste(),
-        &["select_all", "-", "find", "find_sel", "-", "keep", "clear"])?.build()?;
-    let view = add(SubmenuBuilder::new(app, "View"),
-        &["search", "suggest", "-", "toggle_nav", "toggle_aside", "-", "bigger", "smaller", "actual", "-", "top", "bottom", "page_up", "page_down", "-"])?.fullscreen().build()?;
-    let tabs: Vec<String> = (1..=9).map(|n| format!("tab_{n}")).collect();
-    let ids: Vec<&str> = ["next_tab", "prev_tab", "-"].into_iter().chain(tabs.iter().map(String::as_str)).chain(["-", "prev_folder", "next_folder"]).collect();
-    let window = add(SubmenuBuilder::new(app, "Window").minimize().separator(), &ids)?.build()?;
+    let window = window
+        .separator()
+        .item(&item("prev_folder", "Previous Folder", "CmdOrCtrl+Up")?)
+        .item(&item("next_folder", "Next Folder", "CmdOrCtrl+Down")?)
+        .build()?;
     MenuBuilder::new(app).item(&app_menu).item(&shell).item(&edit).item(&view).item(&window).build()
 }
 
@@ -1645,70 +1244,6 @@ fn find_in(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String
     search(&items, &query, if kind.is_some() { 40 } else { 12 }).into_iter().cloned().collect()
 }
 
-#[tauri::command]
-async fn ask(query: String, snippets: Vec<Item>, harness: String) -> Result<(String, Option<String>), String> {
-    let mut folders: Vec<String> = snippets.iter().take(15).map(|s| s.folder.clone()).filter(|f| !f.is_empty()).collect();
-    folders.dedup();
-    let said = ask_snippets(query, snippets, harness).await?;
-    let folder = named_folder(&said, &folders);
-    Ok((said, folder))
-}
-
-fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], prompts: &[String], doing: &str) -> String {
-    let mut p = format!(
-        "Quick question from someone working in a {machine} terminal. Answer it.\n\
-         Question: {query}\n\n\
-         How to answer: plain English, two to four short lines, the answer first. \
-         No preamble, no recap, no headings, no lists. Use a technical word only when the answer cannot be said without it, \
-         and then say what it means in a few words. If the context below does not cover it, answer from what you know, \
-         or look it up if you can. You can only answer: never run, change or create anything.\n\
-         Formatting: wrap file names, paths and short code in `backticks`. Put a command they could run on its own in a \
-         ``` block. Bold the one most important phrase with **double stars**. Nothing else.\n\n\
-         What they are doing right now, use it when it helps:\nFolder: {folder}\n",
-        machine = os::MACHINE
-    );
-    if !doing.is_empty() {
-        p += &format!("Running: {doing}\n");
-    }
-    if !here.is_empty() {
-        p += &format!("{here}\n");
-    }
-    if !cmds.is_empty() {
-        p += &format!("Recent commands here:\n{}\n", cmds.iter().map(|c| format!("- {c}\n")).collect::<String>());
-    }
-    if !prompts.is_empty() {
-        p += &format!("Last prompts they gave an AI here:\n{}\n", prompts.iter().map(|c| format!("- {c}\n")).collect::<String>());
-    }
-    p
-}
-
-#[tauri::command]
-async fn quick_question(st: State<'_, App>, query: String, folder: String, harness: String, doing: String) -> Result<String, String> {
-    let folder = or_home(folder);
-    let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(8).collect();
-    let prompts: Vec<String> = st.prompts.lock().unwrap().iter().rev().filter(|p| p.folder == folder).map(|p| p.text.chars().take(200).collect()).take(3).collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        let here = folder_context(Path::new(&folder));
-        ask_only(&harness, &qq_prompt(&query, &name_of(&folder), &here, &cmds, &prompts, &doing))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Result<String, String> {
-    let list: String = snippets
-        .iter()
-        .take(15)
-        .enumerate()
-        .map(|(i, s)| format!("{}. [{}] {} (folder: {}) {}\n", i + 1, s.kind, s.title, name_of(&s.folder), s.sub))
-        .collect();
-    let prompt = format!(
-        "Someone is searching their own past work on this {machine}.\nQuestion: {query}\n\nClosest matches from a local search:\n{list}\nAnswer in one or two plain sentences: which folder, and what was done there. If nothing fits, say so. No markdown.",
-        machine = os::MACHINE
-    );
-    tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string())?
-}
-
 
 #[derive(Serialize)]
 struct SavedSession {
@@ -1734,74 +1269,17 @@ fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: Str
     os::look_up(&window, word, x, y, font, size)
 }
 
-fn agent_in(shell: u32) -> Option<(&'static harness::Harness, u32)> {
-    harness::under(&os::procs(), shell)
-}
-
-fn shell_of(st: &App, id: &str) -> Option<u32> {
-    st.sessions.lock().unwrap().get(id).and_then(|s| s.child.process_id())
-}
-
 #[tauri::command]
-fn agents() -> Vec<&'static str> {
-    harness::ALL.iter().map(|h| h.bin).collect()
-}
-
-#[tauri::command]
-async fn agent_in_tab(st: State<'_, App>, id: String) -> Result<Option<String>, String> {
-    let Some(shell) = shell_of(&st, &id) else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || agent_in(shell).map(|(h, _)| h.bin.to_string())).await.map_err(|e| e.to_string())
-}
-
-#[derive(Serialize, Default)]
-struct Named {
-    pid: Option<u32>,
-    agent: Option<String>,
-    name: Option<String>,
-}
-
-#[tauri::command]
-async fn agent_name(st: State<'_, App>, id: String, pid: Option<u32>, agent: Option<String>) -> Result<Named, String> {
-    let shell = shell_of(&st, &id);
-    tauri::async_runtime::spawn_blocking(move || {
-        let known = pid.zip(agent.as_deref().and_then(harness::named)).map(|(p, h)| (h, p));
-        let Some((h, pid)) = known.or_else(|| shell.and_then(agent_in)) else { return Named::default() };
-        match h.live_name(&home(), pid) {
-            Some(name) => Named { pid: Some(pid), agent: Some(h.bin.into()), name },
-            None => Named::default(),
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-// ponytail: takes the newest session saved for the chat's folder; two chats of one agent in one folder at once may pick the other one.
-#[tauri::command]
-async fn carry_chat(st: State<'_, App>, id: String, to: String) -> Result<(String, String), String> {
-    let shell = shell_of(&st, &id).ok_or("this tab has no shell")?;
-    let typed: Vec<String> = st.events.lock().unwrap().iter().rev().filter_map(|e| e.cmd.clone()).take(500).collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        let (agent, pid) = agent_in(shell).ok_or("no agent chat is running in this tab")?;
-        let cwd = os::cwd_of(&[pid]).remove(&pid).ok_or("couldn't see where this chat runs")?;
-        let session = agent.carry(&home(), &cwd, &to)?;
-        let recent: Vec<&str> = typed.iter().rev().map(String::as_str).collect();
-        agent.resume_command(&recent, &session).map(|cmd| (session, cmd)).ok_or(format!("{} can't resume a chat", agent.bin))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn folder_tasks(st: State<'_, App>, folder: String) -> Result<Vec<Task>, String> {
+async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<Vec<Task>, String> {
     let shells: Vec<(u32, String)> = st.sessions.lock().unwrap().iter()
-        .filter(|(id, _)| folder_of(id) == folder)
+        .filter(|(_, s)| s.folder == folder)
         .filter_map(|(id, s)| Some((s.child.process_id()?, id.clone())))
         .collect();
     if shells.is_empty() {
         return Ok(Vec::new());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let procs = os::procs();
+        let procs = procs();
         let (mut pids, mut stack): (Vec<u32>, Vec<u32>) = (Vec::new(), shells.iter().map(|s| s.0).collect());
         while let Some(p) = stack.pop() {
             for c in procs.iter().filter(|c| c.ppid == p) {
@@ -1815,102 +1293,14 @@ async fn folder_tasks(st: State<'_, App>, folder: String) -> Result<Vec<Task>, S
         let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
         let files = parse_lsof_files(&stdout(&["lsof", "-a", "-p", &list, "-d", "1", "-Fptn"]));
         let ports: HashMap<u32, Vec<u16>> = os::listening().into_iter().filter(|(p, _)| pids.contains(p)).collect();
-        find_tasks(&procs, &shells, &files, &ports)
+        let mut tasks = find_tasks(&procs, &shells, &files, &ports);
+        for t in &mut tasks {
+            t.name = agents::run_label(&t.cmd, t.secs, &ai, &folder);
+        }
+        tasks
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn peek(path: String) -> String {
-    tauri::async_runtime::spawn_blocking(move || peek_file(&path)).await.unwrap_or_default()
-}
-
-fn diff_of(path: &str) -> Option<String> {
-    let p = Path::new(path);
-    let run = git_in(p.parent()?);
-    if run(&["rev-parse", "--git-dir"]).is_empty() {
-        return None;
-    }
-    let name = p.file_name()?.to_str()?;
-    if !run(&["ls-files", "--", name]).is_empty() {
-        return Some(run(&["diff", "HEAD", "--", name]));
-    }
-    let text = std::fs::read_to_string(p).ok()?;
-    Some(format!("new file, not committed yet\n@@ @@\n{}", text.lines().map(|l| format!("+{l}\n")).collect::<String>()))
-}
-
-#[tauri::command]
-async fn file_diff(path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || diff_of(&path)).await.ok().flatten()
-}
-
-#[tauri::command]
-async fn read_file(path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if std::fs::metadata(&path).ok()?.len() > 4_000_000 {
-            return None;
-        }
-        let bytes = std::fs::read(&path).ok()?;
-        (!bytes.iter().take(8000).any(|&b| b == 0)).then(|| String::from_utf8_lossy(&bytes).into_owned())
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
-#[tauri::command]
-async fn write_file(path: String, text: String) -> Result<(), String> {
-    std::fs::write(&path, text).map_err(|e| e.to_string())
-}
-
-type Listing =(std::time::Instant, Vec<(String, u64)>);
-static PROJECT_FILES: std::sync::LazyLock<Mutex<HashMap<String, Listing>>> = std::sync::LazyLock::new(Default::default);
-
-fn project_files(dir: &str) -> Vec<(String, u64)> {
-    let mut cache = PROJECT_FILES.lock().unwrap();
-    if let Some((_, files)) = cache.get(dir).filter(|(at, _)| at.elapsed().as_secs() < 15) {
-        return files.clone();
-    }
-    let root = Path::new(dir);
-    let listed = git_in(root)(&["ls-files", "-co", "--exclude-standard"]);
-    let files: Vec<(String, u64)> = listed
-        .lines()
-        .take(20_000)
-        .map(|rel| {
-            let at = std::fs::metadata(root.join(rel)).and_then(|m| m.modified()).ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-            (rel.to_string(), at)
-        })
-        .collect();
-    cache.insert(dir.to_string(), (std::time::Instant::now(), files.clone()));
-    files
-}
-
-fn peek_file(path: &str) -> String {
-    use std::io::Read;
-    let p = Path::new(path);
-    let file = if p.is_dir() { ["README.md", "readme.md"].iter().map(|f| p.join(f)).find(|f| f.is_file()) } else { Some(p.to_path_buf()) };
-    let mut buf = Vec::new();
-    file.and_then(|f| std::fs::File::open(f).ok()).and_then(|f| f.take(16 * 1024).read_to_end(&mut buf).ok());
-    peek_text(&buf, 40).unwrap_or_default()
-}
-
-#[tauri::command]
-fn open_file(path: String, reveal: bool) -> Result<(), String> {
-    if reveal { tauri_plugin_opener::reveal_item_in_dir(&path) } else { tauri_plugin_opener::open_path(&path, None::<&str>) }.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn read_log(path: String, from: u64) -> Result<(String, u64), String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
-    let start = if from == 0 || from > len { len.saturating_sub(64 * 1024) } else { from };
-    f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    f.take(1 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
 }
 
 #[derive(Serialize)]
@@ -1935,8 +1325,10 @@ fn platform() -> Platform {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(App::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
@@ -1952,14 +1344,19 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, understand, is_action, follow_folders, quick_question, carry_chat, agents, agent_in_tab, agent_name, resume_for, look_up, teach,run_command, stop_run, history, history_opened, running_commands, ready_harness, git_ready, install_git, projects, themes, theme_css, set_theme, copy_theme, install_theme, tint, colors, quit_now, phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty_open, pty_write, pty_resize, pty_close, find, ask, folder_sessions, folder_tasks, read_log, open_file, peek, read_file, write_file, file_diff])
-        .run(tauri::generate_context!())
-        .expect("error while running Rume");
+        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .build(tauri::generate_context!())
+        .expect("error while running Rume")
+        .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+            pty::QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ask::{answer_args, answers, qq_prompt, Tab};
+    use crate::files::diff_of;
 
     #[test]
     fn quick_questions_cannot_run_or_change_anything() {
@@ -1977,13 +1374,16 @@ mod tests {
 
     #[test]
     fn quick_questions_carry_the_moment_and_the_plain_style() {
-        let p = qq_prompt("why is the build red", "beta-tool", "branch main, 2 files changed", &["bun run tauri build".into()], &["fix the tooltip".into()], "claude in tab 2");
-        for part in ["why is the build red", "beta-tool","branch main, 2 files changed", "bun run tauri build", "fix the tooltip", "claude in tab 2"] {
+        let tab = Tab { agent: "claude".into(), asked: vec!["port the app to windows".into()], screen: "$ python train.py\nepoch 3/10 loss 0.41".into() };
+        let p = qq_prompt("what is this run doing", "beta-tool", "branch main, 2 files changed", &["bun run tauri build".into()], &["fix the tooltip".into()], "claude in tab 2", &tab);
+        for part in ["what is this run doing", "beta-tool","branch main, 2 files changed", "bun run tauri build", "fix the tooltip", "claude in tab 2",
+            "port the app to windows", "epoch 3/10 loss 0.41", "this session", "this work"] {
             assert!(p.contains(part), "{part}");
         }
+        assert!(p.find("epoch 3/10").unwrap() < p.find("branch main").unwrap(), "the active tab comes before the folder");
         assert!(p.contains("plain English") && p.contains("two to four"));
-        let bare = qq_prompt("what is a mutex", "~", "", &[], &[], "");
-        assert!(!bare.contains("Recent commands") && !bare.contains("Last prompts"));
+        let bare = qq_prompt("what is a mutex", "~", "", &[], &[], "", &Tab::default());
+        assert!(!bare.contains("Recent commands") && !bare.contains("Last prompts") && !bare.contains("On its screen"));
     }
 
     #[test]

@@ -15,8 +15,10 @@
   export type Did ={ done?: string; find?: string; cmd?: string; risky?: boolean; say?: string; unsure?: { id: string; say: string }[] };
   type Run = { id: string; key: string; title: string; cmd: string; folder: string; at: number; log: string; doing: string };
   export type Later = { request: string; cmd: string; folder: string; risky: boolean };
-  let { extra, start, seed = '', plan, current, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, onpick, onresume, onclose }: {
+  let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, onpick, onresume, onclose }: {
     extra: Item[];
+    tab: string;
+    screen: () => string;
     start?: string;
     seed?: string;
     plan?: Later | null;
@@ -246,6 +248,7 @@
 
   async function ask() {
     if (resume) return void onresume(resume.it.folder, resume.it.path!, resume.cmd, resume.live, true);
+    if (!q.trim() && !planned && results[active] && !scope) return pick(results[active]);
     if ((!q.trim() && !planned) || asking) return;
     const top = results[active];
     const lookup = q.trim().toLowerCase();
@@ -272,7 +275,7 @@
       } else if (scope === 'settings') answer = await ontune(q);
       else if (scope === 'qq') {
         const doing = running.filter((r) => r.folder === current).map((r) => `${r.cmd} for ${since(r.at)}`).join('; ');
-        answer = await invoke<string>('quick_question', { query: q, folder: current, harness, doing });
+        answer = await invoke<string>('quick_question', { query: q, folder: current, harness, doing, tab, screen: screen() });
         answeredBy = harness;
       }
       else if (isQuestion(q) && !off('qq')) {

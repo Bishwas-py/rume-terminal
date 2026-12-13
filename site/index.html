@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rume Terminal, a Mac terminal that keeps Claude Code sessions with their folders</title>
+<meta name="description" content="Rume Terminal is a terminal for the Mac. Every folder keeps its Claude Code sessions, tabs and files, so switching projects never loses your place.">
+<link rel="canonical" href="https://rumeterminal.com/">
+<link rel="icon" href="media/icon.png">
+<link rel="preload" href="fonts/familjen-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta property="og:title" content="Rume Terminal">
+<meta property="og:description" content="A Mac terminal that keeps every Claude Code session with the folder it started in.">
+<meta property="og:image" content="https://rumeterminal.com/media/hero.webp">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Rume Terminal","operatingSystem":"macOS","applicationCategory":"DeveloperApplication","url":"https://rumeterminal.com/"}</script>
+<style>
+  @font-face { font-family: "Familjen Grotesk"; src: url(fonts/familjen-grotesk-latin-wght-normal.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root { --ground: #fbfaf8; --ink: #1a1820; --dim: #625e68; --line: rgba(26,24,32,.1);
+    --mono: "SF Mono", ui-monospace, Menlo, monospace; --sans: "Familjen Grotesk", -apple-system, sans-serif; }
+  * { box-sizing: border-box; }
+  html { background: var(--ground); }
+  body { margin: 0; font: 18px/1.55 var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+  a { color: inherit; }
+  .wrap { width: min(1240px, calc(100% - 48px)); margin-inline: auto; }
+
+  .desk { position: relative; border-radius: 18px; padding: clamp(18px, 4.5%, 64px); background: #c4607a url(media/desk.webp) var(--at, 50% 60%) / cover; box-shadow: 0 0 0 1px var(--line); }
+  .desk.slim { padding: clamp(14px, 3.5%, 40px); }
+
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 76px; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 19px; text-decoration: none; margin-right: auto; }
+  nav .brand img { width: 30px; height: 30px; }
+  nav .links a { text-decoration: none; color: var(--dim); margin-left: 26px; font-size: 16px; transition: color .2s; }
+  nav .links a:hover { color: var(--ink); }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 24px; border-radius: 999px; font-weight: 600; font-size: 17px; text-decoration: none; background: var(--ink); color: var(--ground); transition: transform .2s; }
+  .btn svg { width: 17px; height: 17px; }
+  .btn:hover { transform: translateY(-1px); }
+  nav .btn { padding: 8px 18px; font-size: 15px; }
+
+  .hero { padding: 90px 0 0; }
+  h1 { font-size: clamp(46px, 7vw, 96px); line-height: .98; letter-spacing: -.04em; margin: 0 0 24px; font-weight: 700; max-width: 900px; }
+  .lead { font-size: clamp(19px, 1.7vw, 22px); max-width: 600px; margin: 0 0 34px; color: var(--dim); }
+  .rise { animation: rise .9s cubic-bezier(.2,.7,.2,1) both; }
+  .rise.d1 { animation-delay: .1s; } .rise.d2 { animation-delay: .2s; } .rise.d3 { animation-delay: .4s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(26px); } }
+
+  .win { position: relative; border-radius: 12px; overflow: hidden; background: rgba(20,14,26,.55);
+    -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5);
+    box-shadow: 0 0 0 1px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.12), 0 24px 60px -20px rgba(30,10,30,.6); }
+  .win > img { display: block; width: 100%; height: auto; }
+  .lights { position: absolute; z-index: 2; left: 1.1%; top: 1.85%; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .stage { margin-top: 64px; }
+  .stage .desk { transform: scale(var(--sc, .96)); transform-origin: 50% 0; }
+
+  section { padding: 150px 0 0; }
+  h2 { font-size: clamp(34px, 4.2vw, 56px); line-height: 1.02; letter-spacing: -.035em; margin: 0 0 16px; font-weight: 700; }
+  .head { max-width: 640px; margin-bottom: 44px; }
+  .head p, .row p { margin: 0; color: var(--dim); }
+  .reveal { opacity: 0; transform: translateY(28px); transition: opacity .8s, transform 1s cubic-bezier(.2,.7,.2,1); }
+  .reveal.in { opacity: 1; transform: none; }
+  kbd { font: 500 .82em var(--mono); padding: 2px 7px; border-radius: 5px; background: var(--ground); box-shadow: 0 0 0 1px var(--line), 0 2px 0 var(--line); }
+
+  .split { display: grid; grid-template-columns: minmax(0, .62fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .rows { display: grid; gap: 72px; }
+  .row { display: grid; grid-template-columns: minmax(0, .42fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+  .row h3 { font-size: clamp(24px, 2.2vw, 30px); letter-spacing: -.02em; line-height: 1.1; margin: 0 0 12px; font-weight: 650; }
+  .row .k { display: inline-block; font: 600 15px var(--mono); margin-bottom: 14px; padding: 4px 10px; border-radius: 6px; background: var(--ink); color: var(--ground); }
+
+  .names { display: flex; gap: 22px; margin: 0 0 18px; font: 14px var(--mono); }
+  .names button { font: inherit; background: none; border: 0; padding: 4px 0; color: var(--dim); cursor: pointer; border-bottom: 2px solid transparent; transition: color .2s, border-color .2s; }
+  .names button.on { color: var(--ink); border-color: currentColor; }
+  .wipe { --p: 0%; }
+  .wipe > img { position: absolute; inset: 0; visibility: hidden; }
+  .wipe > img.cur { position: relative; visibility: visible; clip-path: inset(0 0 0 var(--p)); }
+  .wipe > img.next { visibility: visible; clip-path: inset(0 calc(100% - var(--p)) 0 0); }
+
+  .end { padding: 170px 0 130px; }
+  .end h2 { font-size: clamp(42px, 6vw, 80px); max-width: 900px; }
+  .end p { color: var(--dim); max-width: 560px; margin: 0 0 32px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--dim); font-size: 15px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 820px) {
+    nav .links { display: none; }
+    .hero { padding-top: 48px; }
+    .stage { margin-top: 48px; }
+    .split, .row { grid-template-columns: 1fr; gap: 24px; }
+    .desk { border-radius: 12px; }
+    section { padding-top: 100px; }
+    .lights { gap: 5px; } .lights i { width: 8px; height: 8px; }
+    #heroWin { aspect-ratio: 4 / 3.4; }
+    #heroWin > img { width: 210%; max-width: none; margin-left: -66%; }
+    #heroWin .lights { left: 12px; top: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3-1.5z"/></symbol></svg>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="media/icon.png" alt="">Rume Terminal</a>
+    <div class="links"><a href="#folders">Folders</a><a href="#ask">Ask</a><a href="#themes">Themes</a></div>
+    <a class="btn" href="#download">Download</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <h1 class="rise">Your Claude Code sessions, kept with their folders.</h1>
+    <p class="lead rise d1">Rume Terminal is a terminal for the Mac. Pick a project on the left and its sessions, tabs and files are right there, still running.</p>
+    <a class="btn rise d2" id="download" href="#download"><svg><use href="#apple"/></svg>Download for Mac</a>
+    <div class="stage rise d3"><div class="desk">
+      <div class="win" id="heroWin"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img src="media/hero.webp" width="2880" height="1800" alt="Rume Terminal with the trailhead folder open: a Claude Code session in the middle, the folder list on the left, notes and two banner screenshots on the right">
+      </div>
+    </div></div>
+  </div>
+</header>
+
+<main>
+  <section id="folders">
+    <div class="wrap split">
+      <div class="head reveal">
+        <h2>Switch projects without losing your place.</h2>
+        <p>Every folder you work in sits on the left with what ran there last. <kbd>⌘↓</kbd> moves to the next one. The tabs you left keep running, so a test that was halfway through is still halfway through when you come back.</p>
+      </div>
+      <div class="desk slim reveal" style="--at:20% 80%"><div class="win"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img class="play" data-src="media/folders.webp" width="1500" height="1350" alt="Moving from trailhead to admin, where bun test shows one failing test, and back">
+      </div></div>
+    </div>
+  </section>
+
+  <section id="ask">
+    <div class="wrap">
+      <div class="head reveal">
+        <h2>One box for everything else.</h2>
+        <p>Press <kbd>⌘K</kbd> from anywhere in Rume. What you type first decides what it does.</p>
+      </div>
+      <div class="rows">
+        <div class="row">
+          <div class="reveal"><span class="k">⌘K</span><h3>Find anything you worked on.</h3><p>Sessions, files and commands from every folder, searched on your Mac.</p></div>
+          <div class="desk slim reveal" style="--at:70% 40%"><div class="win"><img class="play" data-src="media/search.webp" width="1728" height="820" alt="Typing banner in the box shows the banner session, Banner.svelte, banner-phone.png and the screenshot command"></div></div>
+        </div>
+        <div class="row">
+          <div class="reveal"><span class="k">c c</span><h3>Say what you want done.</h3><p>Paste a git link and Rume clones it and opens it as a project. Other requests become a command you see first, and anything that could delete waits for a second Enter.</p></div>
+          <div class="desk slim reveal" style="--at:30% 65%"><div class="win"><img class="play" data-src="media/command.webp" width="1325" height="750" alt="Typing clone github.com/sam/pocket-ledger clones the repo and opens it in the sidebar"></div></div>
+        </div>
+        <div class="row">
+          <div class="reveal"><span class="k">s s</span><h3>Change settings in plain words.</h3><p>Paper theme, bigger text, a bit see-through. Say it and it applies, no settings window to dig through.</p></div>
+          <div class="desk slim reveal" style="--at:60% 20%"><div class="win"><img class="play" data-src="media/settings.webp" width="1800" height="1125" alt="Typing paper theme, bigger text switches Rume to the light Paper theme with larger text"></div></div>
+        </div>
+        <div class="row">
+          <div class="reveal"><span class="k">q q</span><h3>Ask how your project works.</h3><p>Answered from the folder you are in, short enough to read in one go, without opening a new session.</p></div>
+          <div class="desk slim reveal" style="--at:85% 90%"><div class="win"><img class="play" data-src="media/qq.webp" width="1728" height="820" alt="Asking how a coupon gets applied at checkout, answered in three steps with the files involved"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="assets">
+    <div class="wrap">
+      <div class="head reveal">
+        <h2>See what the agent made.</h2>
+        <p>Screenshots, PDFs and video the agent writes show up beside the terminal, with who made them. Double click one to open it, or show it in Finder.</p>
+      </div>
+      <div class="desk reveal" style="--at:10% 50%"><div class="win"><img class="play" data-src="media/assets.webp" width="2256" height="1140" alt="Claude saves banner.png; double clicking its thumbnail in the assets panel opens it, then finder shows it in Finder"></div></div>
+    </div>
+  </section>
+
+  <section id="themes">
+    <div class="wrap">
+      <div class="head reveal">
+        <h2>Four themes, or your own.</h2>
+        <p>System follows your Mac. Paper, Night and Focus are built in. Every theme is a plain CSS file, so you can copy one and edit it while Rume is open.</p>
+      </div>
+      <div class="names" role="tablist">
+        <button class="on" data-i="0">system</button><button data-i="1">paper</button><button data-i="2">night</button><button data-i="3">focus</button>
+      </div>
+      <div class="desk reveal" style="--at:50% 100%"><div class="win wipe"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img class="cur" src="media/theme-system.webp" width="2400" height="1500" loading="lazy" alt="Rume in the System theme">
+        <img src="media/theme-paper.webp" width="2400" height="1500" loading="lazy" alt="Rume in the Paper theme">
+        <img src="media/theme-night.webp" width="2400" height="1500" loading="lazy" alt="Rume in the Night theme">
+        <img src="media/theme-focus.webp" width="2400" height="1500" loading="lazy" alt="Rume in the Focus theme">
+      </div></div>
+    </div>
+  </section>
+
+  <section class="end">
+    <div class="wrap reveal">
+      <h2>Everything stays on this Mac.</h2>
+      <p>Rume reads the session files Claude Code already keeps and writes its own notes beside them. Nothing is sent anywhere.</p>
+      <a class="btn" href="#download"><svg><use href="#apple"/></svg>Download for Mac</a>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>Rume Terminal, made by Bishwas Bhandari</span><span>For macOS</span></div></footer>
+
+<script>
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const win = document.querySelector('.stage .desk');
+  let ticking = false;
+  const grow = () => { ticking = false; win.style.setProperty('--sc', `${0.96 + 0.04 * Math.min(1, scrollY / (innerHeight * 0.5))}`); };
+  if (!still) { grow(); addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(grow); } }, { passive: true }); }
+
+  const seen = new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add('in');
+    const img = e.target.querySelector('img.play');
+    if (img && !img.src) img.src = img.dataset.src;
+    seen.unobserve(e.target);
+  }), { threshold: 0.3 });
+  document.querySelectorAll('.reveal').forEach((el) => seen.observe(el));
+
+  const wipe = document.querySelector('.wipe'), imgs = [...wipe.querySelectorAll('img')], tabs = [...document.querySelectorAll('.names button')];
+  let at = 0, busy = false, timer;
+  const go = (i) => {
+    if (busy || i === at) return;
+    const cur = imgs[at], next = imgs[i];
+    tabs.forEach((t, j) => t.classList.toggle('on', j === i));
+    if (still) { cur.className = ''; next.className = 'cur'; at = i; return; }
+    busy = true; next.className = 'next';
+    const t0 = performance.now(), ease = (x) => (x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+    const step = (t) => {
+      const x = Math.min(1, (t - t0) / 1100);
+      wipe.style.setProperty('--p', `${(ease(x) * 100).toFixed(2)}%`);
+      if (x < 1) return requestAnimationFrame(step);
+      cur.className = ''; next.className = 'cur'; wipe.style.setProperty('--p', '0%'); at = i; busy = false;
+    };
+    requestAnimationFrame(step);
+  };
+  const cycle = () => { clearInterval(timer); timer = setInterval(() => go((at + 1) % imgs.length), 3200); };
+  tabs.forEach((t) => t.addEventListener('click', () => { go(+t.dataset.i); cycle(); }));
+  new IntersectionObserver(([e]) => (e.isIntersecting ? cycle() : clearInterval(timer)), { threshold: 0.4 }).observe(wipe);
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
   import { keyOf } from '$lib/os.svelte';
   import { textSize } from '$lib/zoom';
 
-  export type Settings = { see_through: number; font_size: number; panel_size: number; fit_screen: boolean; screen_sizes: Record<string, { font_size: number; panel_size: number }>; font: string; suggest_on_open: boolean; prompt_row: boolean; ai: boolean; bg: string };
+  export type Settings = { see_through: number; font_size: number; panel_size: number; fit_screen: boolean; screen_sizes: Record<string, { font_size: number; panel_size: number }>; font: string; suggest_on_open: boolean; prompt_row: boolean; combined_tabs: boolean; ai: boolean; bg: string };
 
   let { settings, found, themes: all, theme, panels, onchange, ontheme, onbg, onpanel, onclose }: {
     settings: Settings;
@@ -49,7 +49,7 @@
     { label: 'fit to screen', change: () => set('fit_screen', !settings.fit_screen) },
     { label: 'suggestions', change: () => set('suggest_on_open', !settings.suggest_on_open) },
     { label: 'prompt row', change: () => set('prompt_row', !settings.prompt_row) },
-    { label: 'folders panel', change: () => onpanel('nav') },
+    { label: 'tabs', change: () => set('combined_tabs', !settings.combined_tabs) },    { label: 'folders panel', change: () => onpanel('nav') },
     { label: 'log panel', change: () => onpanel('aside') },
     { label: 'AI', change: () => set('ai', !settings.ai) },
   ];
@@ -106,6 +106,10 @@
             <button tabindex="-1" onclick={() => r.change(1)}>{box(settings.suggest_on_open)} show when a tab opens</button>
           {:else if r.label === 'prompt row'}
             <button tabindex="-1" onclick={() => r.change(1)}>{box(settings.prompt_row)} project, branch and PR above the prompt</button>
+          {:else if r.label === 'tabs'}
+            <button tabindex="-1" class:sel={!settings.combined_tabs} onclick={() => set('combined_tabs', false)}>separate</button>
+            <button tabindex="-1" class:sel={settings.combined_tabs} onclick={() => set('combined_tabs', true)}>combined</button>
+            <span class="dim">{settings.combined_tabs ? 'every session in one bar' : 'each project has its own'}</span>
           {:else if r.label === 'folders panel'}
             <button tabindex="-1" onclick={() => r.change(1)}>{box(panels.folders)} show the folders</button>
           {:else if r.label === 'log panel'}

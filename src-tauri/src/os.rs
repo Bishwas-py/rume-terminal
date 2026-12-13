@@ -347,14 +347,33 @@ pub fn own_cmd(parts: &[String]) -> String {
 }
 
 pub fn procs() -> Vec<Proc> {
+    // macOS keeps ps: it also gives each process its terminal's foreground group, which tells what runs in front of a tab
+    #[cfg(unix)]
+    if !WINDOWS {
+        return crate::core::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
+    }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let Ok(mut sys) = System::new() else { return Vec::new() };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
     sys.processes().values().filter_map(|p| {
         let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };
-        Some(Proc { pid: p.pid().as_u32(), ppid: p.parent()?.as_u32(), secs: p.run_time(), cmd: own_cmd(&args) })
+        Some(Proc { pid: p.pid().as_u32(), ppid: p.parent()?.as_u32(), tpgid: 0, secs: p.run_time(), cmd: own_cmd(&args) })
     }).collect()
+}
+
+/// Whether a terminal's shell waits at its prompt rather than running a command.
+pub fn at_prompt(master: &dyn portable_pty::MasterPty, shell: u32) -> bool {
+    #[cfg(unix)]
+    {
+        master.process_group_leader() == Some(shell as i32)
+    }
+    #[cfg(windows)]
+    {
+        // no terminal process groups: the shell is at its prompt when nothing runs under it
+        let _ = master;
+        !procs().iter().any(|p| p.ppid == shell)
+    }
 }
 
 pub fn cwd_of(pids: &[u32]) -> HashMap<u32, String> {
