@@ -19,7 +19,7 @@
   import { seenLinks } from '$lib/shape';
   import { copyText } from '$lib/copy.svelte';
   import { ago as agoAt, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, shiftOf } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -354,8 +354,9 @@
     const f = folders.find((x) => x.path === path);
     if (!f) return;
     if (!tabs[path]?.length) {
-      tabs[path] = [path];
-      active[path] = path;
+      const id = Object.values(tabs).flat().includes(path) ? path + SEP + Date.now() : path;
+      tabs[path] = [id];
+      active[path] = id;
     }
     current = path;
     pickAt = 0;
@@ -534,6 +535,26 @@
       }
     }
     focusNow();
+  }
+
+  function oncwd(id: string, cwd: string) {
+    const from = folderOf(id);
+    const to = projectAt(cwd, folders.filter((f) => !f.root && !f.missing && !f.transient).map((f) => f.path));
+    if (!to || to === from) return;
+    const looking = id === sid;
+    const rest = (tabs[from] ?? []).filter((x) => x !== id);
+    if (rest.length) {
+      tabs[from] = rest;
+      if (active[from] === id) active[from] = rest[rest.length - 1];
+    } else {
+      delete tabs[from];
+      delete active[from];
+    }
+    tabs[to] = [...(tabs[to] ?? []), id];
+    invoke('move_tab', { id, folder: to }).catch(() => {});
+    if (!looking) return void (active[to] ??= id);
+    active[to] = id;
+    select(to);
   }
 
   function cycle(d: number) {
@@ -1388,7 +1409,7 @@
               <Reader path={readers[id]} {folder} visible={id === sid} tools={finding && id === sid ? findbox : undefined} />
             {:else}
             <Term {id} visible={id === sid} {folder} icon={icons[folder] ?? null} category={folders.find((f) => f.path === folder)?.category ?? 'folder'}
-              {harness} showRow={settings.prompt_row} {register} {onopen} {onsize} {onprompt} {intercept} onfile={openPrinted} />
+              {harness} showRow={settings.prompt_row} {register} {onopen} {onsize} {onprompt} {oncwd} {intercept} onfile={openPrinted} />
             {/if}
         {/each}
         {#if indexing}

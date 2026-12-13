@@ -1,6 +1,18 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, insertAfter, keepOrder, moved, shiftOf } from './tabs';
+import { dropAt, inside, insertAfter, keepOrder, moved, projectAt, shiftOf } from './tabs';
+
+test('a folder belongs to the most specific project it sits inside, by whole folder names', () => {
+  const projects = ['/Users/sam/Projects/alpha', '/Users/sam/Projects/beta', '/Users/sam/Projects/alpha/tools/gamma'];
+  expect(projectAt('/Users/sam/Projects/beta', projects)).toBe('/Users/sam/Projects/beta');
+  expect(projectAt('/Users/sam/Projects/beta/src/lib', projects)).toBe('/Users/sam/Projects/beta');
+  expect(projectAt('/Users/sam/Projects/alpha/tools/gamma/x', projects)).toBe('/Users/sam/Projects/alpha/tools/gamma');
+  expect(projectAt('/Users/sam/Projects/alpha-old', projects)).toBeUndefined();
+  expect(projectAt('/tmp', projects)).toBeUndefined();
+  expect(inside('/p/alpha', '/p/alpha')).toBe(true);
+  expect(inside('/p/alpha/src', '/p/alpha')).toBe(true);
+  expect(inside('/p/alpha-old', '/p/alpha')).toBe(false);
+});
 
 test('a new tab lands right after the one you are on, or at the end if that one is unknown', () => {
   expect(insertAfter(['a', 'b', 'c'], 'a', 'n')).toEqual(['a', 'n', 'b', 'c']);

@@ -1,6 +1,11 @@
 export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
 
-export const insertAfter = (items: string[], after: string, id: string) => {
+export const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + '/');
+
+export const projectAt = (cwd: string, projects: string[]) =>
+  projects.filter((p) => inside(cwd, p)).sort((a, b) => b.length - a.length)[0];
+
+export const insertAfter =(items: string[], after: string, id: string) => {
   const i = items.indexOf(after);
   return i < 0 ? [...items, id] : items.toSpliced(i + 1, 0, id);
 };

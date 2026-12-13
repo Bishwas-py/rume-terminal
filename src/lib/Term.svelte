@@ -12,7 +12,8 @@
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { wheelLines, wheelReport } from '$lib/wheel';
   import { resizer } from '$lib/resize';
-  import { wordAt } from '$lib/shape';  import '@xterm/xterm/css/xterm.css';
+  import { wordAt } from '$lib/shape';
+  import { inside } from '$lib/tabs';  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
 
@@ -32,7 +33,7 @@
   };
   export type Pick = { cmd: string; why: string };
 
-  let { id, visible, folder, icon, category, harness, showRow, register, onopen, onsize, onprompt, intercept, onfile }: {
+  let { id, visible, folder, icon, category, harness, showRow, register, onopen, onsize, onprompt, oncwd, intercept, onfile }: {
     id: string;
     visible: boolean;
     folder: string;
@@ -44,6 +45,7 @@
     onopen: (id: string, picks: Pick[]) => void;
     onsize: (id: string, cols: number, rows: number) => void;
     onprompt: (id: string) => void;
+    oncwd: (id: string, cwd: string) => void;
     intercept: (id: string, e: KeyboardEvent) => boolean;
     onfile: (path: string) => void;
   } = $props();
@@ -169,7 +171,7 @@
     ro.observe(el);
     fit.fit();
     onsize(id, term.cols, term.rows);
-    invoke<Pick[]>('pty_open', { id, cols: term.cols || 100, rows: term.rows || 30 })
+    invoke<Pick[]>('pty_open', { id, folder, cols: term.cols || 100, rows: term.rows || 30 })
       .then((picks) => onopen(id, picks))
       .catch((e) => term.write(`\r\ncould not start the shell: ${e}\r\n`));
     term.onData(send);
@@ -183,6 +185,7 @@
     term.parser.registerOscHandler(6973, (data) => {
       const [status, cwd, branch, dirty] = data.split(';');
       info = { status, cwd: cwd || folder, branch: branch ?? '', dirty: dirty === 'dirty' };
+      if (cwd) oncwd(id, cwd);
       return true;
     });
     const rows = new Map<IDecoration, IMarker>();
@@ -206,7 +209,7 @@
         node.classList.add('brow-host');
         const row = Object.assign(document.createElement('div'), { className: 'brow' });
         node.append(row);
-        const home = at.cwd.startsWith(folder);
+        const home = inside(at.cwd, folder);
         if (icon && home) row.append(Object.assign(document.createElement('img'), { src: convertFileSrc(icon), alt: '' }));
         else row.append(Object.assign(document.createElement('span'), { className: 'cat', innerHTML: svg(home ? category : 'folder') }));
         row.append(span(label(at.cwd), 'name'));

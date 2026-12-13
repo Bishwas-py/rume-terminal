@@ -31,10 +31,11 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     line: String,
+    folder: String,
 }
 
-fn folder_of(id: &str) -> &str {
-    id.split('\u{1}').next().unwrap_or(id)
+fn tab_folder(st: &App, id: &str) -> String {
+    st.sessions.lock().unwrap().get(id).map_or_else(|| id.split('\u{1}').next().unwrap_or(id).to_string(), |s| s.folder.clone())
 }
 
 #[derive(Default)]
@@ -532,9 +533,9 @@ fn picks_for(st: &App, folder: &str, prev: Option<&str>) -> Vec<Pick> {
 
 #[tauri::command]
 fn suggest_now(st: State<App>, id: String) -> Vec<Pick> {
-    let folder = folder_of(&id);
-    let prev = st.last_cmd.lock().unwrap().get(folder).cloned();
-    picks_for(&st, folder, prev.as_deref())
+    let folder = tab_folder(&st, &id);
+    let prev = st.last_cmd.lock().unwrap().get(&folder).cloned();
+    picks_for(&st, &folder, prev.as_deref())
 }
 
 #[tauri::command]
@@ -1293,7 +1294,7 @@ fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: Str
 #[tauri::command]
 async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<Vec<Task>, String> {
     let shells: Vec<(u32, String)> = st.sessions.lock().unwrap().iter()
-        .filter(|(id, _)| folder_of(id) == folder)
+        .filter(|(_, s)| s.folder == folder)
         .filter_map(|(id, s)| Some((s.child.process_id()?, id.clone())))
         .collect();
     if shells.is_empty() {
@@ -1345,7 +1346,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {

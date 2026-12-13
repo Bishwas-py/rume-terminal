@@ -50,7 +50,8 @@ pub(crate) async fn copy_last_block(app: AppHandle, id: String) -> Result<usize,
 #[tauri::command]
 pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Asset>, String> {
     let shell = shell_of(&app.state::<App>(), &id);
-    let (folder, by) = (folder_of(&id).to_string(), app.state::<App>().last_cmd.lock().unwrap().get(folder_of(&id)).cloned().unwrap_or_default());
+    let folder = tab_folder(&app.state::<App>(), &id);
+    let by = app.state::<App>().last_cmd.lock().unwrap().get(&folder).cloned().unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let Ok((agent, pid)) = live_agent(shell) else { return Ok(Vec::new()) };
         let made = agent.live_transcript(&home(), pid).map(|t| transcript::written_paths(&t)).unwrap_or_default();
@@ -137,10 +138,10 @@ pub(crate) fn name_tab(procs: &[core::Proc], shell: u32, folder: &str, ai: &str)
 
 #[tauri::command]
 pub(crate) async fn tab_names(st: State<'_, App>, ids: Vec<String>, ai: String) -> Result<HashMap<String, Named>, String> {
-    let shells: Vec<(String, u32)> = ids.into_iter().filter_map(|id| Some((shell_of(&st, &id)?, id)).map(|(s, id)| (id, s))).collect();
+    let shells: Vec<(String, u32, String)> = ids.into_iter().filter_map(|id| Some((shell_of(&st, &id)?, tab_folder(&st, &id), id)).map(|(s, f, id)| (id, s, f))).collect();
     tauri::async_runtime::spawn_blocking(move || {
         let procs = procs();
-        shells.into_iter().filter_map(|(id, shell)| Some((id.clone(), name_tab(&procs, shell, folder_of(&id), &ai)?))).collect()
+        shells.into_iter().filter_map(|(id, shell, folder)| Some((id, name_tab(&procs, shell, &folder, &ai)?))).collect()
     })
     .await
     .map_err(|e| e.to_string())

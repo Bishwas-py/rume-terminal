@@ -36,7 +36,7 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, rows: u16) -> Result<Vec<Pick>, String> {
+pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: String, cols: u16, rows: u16) -> Result<Vec<Pick>, String> {
     if st.sessions.lock().unwrap().contains_key(&id) {
         return Ok(vec![]);
     }
@@ -45,7 +45,6 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, ro
         .map_err(|e| e.to_string())?;
     let mut cmd = CommandBuilder::new(shell());
     cmd.arg("-l");
-    let folder = folder_of(&id).to_string();
     let cwd = nearest_dir(Path::new(&folder));
     if cwd != Path::new(&folder) {
         cmd.env("RUME_GONE", &folder);
@@ -90,7 +89,7 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, cols: u16, ro
             let _ = app2.emit("pty-exit", &id2);
         }
     });
-    st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new() });
+    st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new(), folder: folder.clone() });
     watch(&app, &st, &folder)?;
     let picks = picks_for(&st, &folder, None);
     record(&app, &st, &folder, None);
@@ -104,13 +103,13 @@ pub(crate) fn pty_write(app: AppHandle, st: State<App>, id: String, data: String
     let cmd = feed_input(&mut s.line, &data);
     let at_prompt = s.child.process_id().is_some_and(|sh| s.master.process_group_leader() == Some(sh as i32));
     s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
+    let folder = s.folder.clone();
     drop(ss);
     let Some(cmd) = cmd.filter(|_| at_prompt) else { return Ok(()) };
     std::thread::spawn(move || {
         let st = app.state::<App>();
-        let folder = folder_of(&id);
-        st.last_cmd.lock().unwrap().insert(folder.to_string(), cmd.clone());
-        record(&app, &st, folder, Some(cmd.clone()));
+        st.last_cmd.lock().unwrap().insert(folder.clone(), cmd.clone());
+        record(&app, &st, &folder, Some(cmd.clone()));
         let _ = app.emit("command", (&id, cmd));
     });
     Ok(())
@@ -126,11 +125,21 @@ pub(crate) fn pty_resize(st: State<App>, id: String, cols: u16, rows: u16) -> Re
 #[tauri::command]
 pub(crate) fn pty_close(st: State<App>, id: String) {
     let mut ss = st.sessions.lock().unwrap();
-    if let Some(mut s) = ss.remove(&id) {
-        let _ = s.child.kill();
+    let Some(mut s) = ss.remove(&id) else { return };
+    let _ = s.child.kill();
+    if !ss.values().any(|o| o.folder == s.folder) {
+        st.watchers.lock().unwrap().remove(&s.folder);
     }
-    let folder = folder_of(&id);
-    if !ss.keys().any(|k| folder_of(k) == folder) {
-        st.watchers.lock().unwrap().remove(folder);
+}
+
+#[tauri::command]
+pub(crate) fn move_tab(app: AppHandle, st: State<App>, id: String, folder: String) -> Result<(), String> {
+    let mut ss = st.sessions.lock().unwrap();
+    let s = ss.get_mut(&id).ok_or("no session")?;
+    let from = std::mem::replace(&mut s.folder, folder.clone());
+    if !ss.values().any(|o| o.folder == from) {
+        st.watchers.lock().unwrap().remove(&from);
     }
+    drop(ss);
+    watch(&app, &st, &folder)
 }
