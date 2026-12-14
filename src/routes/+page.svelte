@@ -1393,7 +1393,8 @@
 
     <main>
       {#if barTabs.length > 1}
-        <div class="tabs" class:settling role="tablist" style:--slide="{moveMs ? 160 : 0}ms">
+        <div class="tabs" class:settling role="tablist" style:--slide="{moveMs ? 160 : 0}ms"
+          onwheel={(e) => Math.abs(e.deltaY) > Math.abs(e.deltaX) && (e.currentTarget.scrollLeft += e.deltaY)}>
           {#each barTabs as t, i (t)}
             {@const icon = settings.combined_tabs ? iconOf(t) : undefined}
             <span class="tabcell" class:on={t === sid} class:lifted={tabDrag?.moving && tabDrag.from === i} class:landing={tabDrag?.landing && tabDrag.from === i} role="presentation"
