@@ -1398,7 +1398,8 @@
             {@const icon = settings.combined_tabs ? iconOf(t) : undefined}
             <span class="tabcell" class:on={t === sid} class:lifted={tabDrag?.moving && tabDrag.from === i} class:landing={tabDrag?.landing && tabDrag.from === i} role="presentation"
               style:transform={tabShift(i) ? `translateX(${tabShift(i)}px)` : undefined}
-              onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}>
+              onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}
+              onmousedown={(e) => e.button === 1 && e.preventDefault()} onauxclick={(e) => e.button === 1 && closeTab(t)}>
               <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? `⌘${i + 1}  ` : ''}${nameOf(folderOf(t))}` : i < 9 ? `⌘${i + 1}` : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
               <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title="⌘W">×</button>
             </span>
