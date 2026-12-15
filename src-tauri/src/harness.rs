@@ -261,7 +261,8 @@ impl Harness {
     }
 
     pub fn live_name(&self, home: &Path, pid: u32) -> Option<Option<String>> {
-        Some(transcript::live_session_name(&self.live_file(home, pid)?))
+        let live = transcript::live_session_name(&self.live_file(home, pid)?);
+        Some(live.or_else(|| self.live_transcript(home, pid).as_deref().and_then(transcript::session_title)))
     }
 
     fn live_json(&self, home: &Path, pid: u32) -> Option<serde_json::Value> {
@@ -411,6 +412,21 @@ mod tests {
         assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta work".into())));
         assert_eq!(claude.live_session(home.path(), 7), None);
         assert!(ALL.iter().filter(|h| h.live.is_none()).all(|h| h.live_session(home.path(), 42).is_none()));
+    }
+
+    #[test]
+    fn a_made_up_live_name_gives_way_to_the_title_in_its_history() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = named("claude").unwrap();
+        let live = home.path().join(".claude/sessions");
+        let chats = home.path().join(".claude/projects/-p-beta");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(live.join("42.json"), r#"{"pid":42,"sessionId":"abc","name":"beta-9e","nameSource":"derived"}"#).unwrap();
+        std::fs::write(live.join("43.json"), r#"{"pid":43,"sessionId":"new","name":"beta-1a","nameSource":"derived"}"#).unwrap();
+        std::fs::write(chats.join("abc.jsonl"), "{\"type\":\"custom-title\",\"customTitle\":\"beta-flow\"}\n").unwrap();
+        assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta-flow".into())));
+        assert_eq!(claude.live_name(home.path(), 43), Some(None));
     }
 
     #[test]
