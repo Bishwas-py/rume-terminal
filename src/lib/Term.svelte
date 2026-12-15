@@ -13,14 +13,17 @@
   import { wheelLines, wheelReport } from '$lib/wheel';
   import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/shape';
+  import { replay } from '$lib/restore';
   import { inside } from '$lib/tabs';  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
+  import { base, slash, tilde, within } from '$lib/os.svelte';
 
   export type TermApi = {
     write: (d: string, done?: () => void) => void;
     text: (lines: number) => string;
     selection: () => string;
+    unselect: () => void;
     paste: (text: string) => void;
     find: (q: string, back?: boolean) => void;
     focus: () => void;
@@ -98,13 +101,14 @@
     term.loadAddon(keep);
     term.open(el);
     const saved = localStorage.getItem(screenKey(id));
-    if (saved) term.write(`${saved}\r\n`);
+    // what the tab showed last time, then a dim rule, so an old screen (say a chat that already ended) doesn't pass for a live one
+    const replayed = new Promise<void>((done) => (saved ? term.write(replay(saved), done) : done()));
     let changed = false;
     term.onWriteParsed(() => (changed = true));
     const save = () => {
       if (!changed) return;
       changed = false;
-      try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300 })); } catch {}
+      try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300, excludeModes: true, excludeAltBuffer: true })); } catch {}
     };
     const saver = setInterval(save, 3000);
     window.addEventListener('pagehide', save);
@@ -171,21 +175,19 @@
     ro.observe(el);
     fit.fit();
     onsize(id, term.cols, term.rows);
-    invoke<Pick[]>('pty_open', { id, folder, cols: term.cols || 100, rows: term.rows || 30 })
+    replayed.then(() => invoke<Pick[]>('pty_open', { id, folder, cols: term.cols || 100, rows: term.rows || 30, row: term.buffer.active.cursorY }))
       .then((picks) => onopen(id, picks))
       .catch((e) => term.write(`\r\ncould not start the shell: ${e}\r\n`));
     term.onData(send);
 
     let info = { status: '0', cwd: folder, branch: '', dirty: false };
     let inputAt: { y: number; x: number } | null = null;
-    const home = folder.match(/^\/Users\/[^/]+/)?.[0] ?? '';
-    const label = (cwd: string) =>
-      cwd === folder ? folder.split('/').pop() || folder : cwd.startsWith(folder + '/') ? `${folder.split('/').pop()}/${cwd.slice(folder.length + 1)}` : home && cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
+    const label = (cwd: string) => (cwd === folder ? base(folder) : within(cwd, folder) ? `${base(folder)}/${cwd.slice(folder.length + 1)}` : tilde(cwd));
     const span = (text: string, cls: string) => Object.assign(document.createElement('span'), { textContent: text, className: cls });
     term.parser.registerOscHandler(6973, (data) => {
       const [status, cwd, branch, dirty] = data.split(';');
-      info = { status, cwd: cwd || folder, branch: branch ?? '', dirty: dirty === 'dirty' };
-      if (cwd) oncwd(id, cwd);
+      info = { status, cwd: cwd ? slash(cwd) : folder, branch: branch ?? '', dirty: dirty === 'dirty' };
+      if (cwd) oncwd(id, slash(cwd));
       return true;
     });
     const rows = new Map<IDecoration, IMarker>();
@@ -271,6 +273,7 @@
         return out.join('\n').trim();
       },
       selection: () => term.getSelection().trim(),
+      unselect: () => term.clearSelection(),
       paste: (t) => term.paste(t),
       find: (q, back) => (back ? search.findPrevious(q) : search.findNext(q)),
       focus: () => term.focus(),

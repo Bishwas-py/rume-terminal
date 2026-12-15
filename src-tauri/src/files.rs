@@ -70,9 +70,7 @@ fn peek_file(path: &str) -> String {
 
 #[tauri::command]
 pub(crate) fn open_file(path: String, reveal: bool) -> Result<(), String> {
-    let args: &[&str] = if reveal { &["-R", &path] } else { &[&path] };
-    let out = std::process::Command::new("/usr/bin/open").args(args).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+    if reveal { tauri_plugin_opener::reveal_item_in_dir(&path) } else { tauri_plugin_opener::open_path(&path, None::<&str>) }.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

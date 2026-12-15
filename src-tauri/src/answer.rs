@@ -47,7 +47,7 @@ fn ext(path: &str) -> String {
 fn mentioned_files(text: &str) -> Vec<String> {
     text.split(|c: char| c.is_whitespace() || c == '`' || c == '"' || c == '\'')
         .map(|t| t.trim_matches(|c: char| ",;:()[]<>".contains(c)).trim_end_matches('.'))
-        .filter(|t| t.contains('.') && (t.contains('/') || t.starts_with('~')) && (1..=5).contains(&ext(t).len()) && !t.starts_with("http"))
+        .filter(|t| t.contains('.') && (t.contains(['/', '\\']) || t.starts_with('~')) && (1..=5).contains(&ext(t).len()) && !t.starts_with("http"))
         .map(String::from)
         .collect()
 }

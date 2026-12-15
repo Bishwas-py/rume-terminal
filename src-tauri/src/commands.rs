@@ -15,13 +15,9 @@ fn matcher(app: &AppHandle) -> &'static Mutex<intent::Matcher> {
 }
 
 fn listening_ports(dir: &Path) -> Vec<u16> {
-    let listening = core::parse_lsof_ports(&stdout(&["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]));
-    let pids = listening.keys().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-    let cwds: HashMap<u32, String> = if pids.is_empty() { HashMap::new() } else {
-        core::lsof_records(&stdout(&["lsof", "-a", "-d", "cwd", "-p", &pids, "-Fn"])).into_iter()
-            .filter_map(|(pid, f)| f.iter().find(|(t, _)| *t == 'n').map(|(_, n)| (pid, n.to_string()))).collect()
-    };
-    let (h, here) = (home().to_string_lossy().into_owned(), dir.to_string_lossy().into_owned());
+    let listening = os::listening();
+    let cwds = os::cwd_of(&listening.keys().copied().collect::<Vec<_>>());
+    let (h, here) = (home().slash(), dir.slash());
     let mut ports: Vec<(bool, u16)> = listening.iter()
         .filter_map(|(pid, ps)| cwds.get(pid).filter(|c| Path::new(c).starts_with(&h) && **c != h).map(|c| { let away = !Path::new(c).starts_with(&here); ps.iter().map(move |p| (away, *p)) }))
         .flatten().collect();
@@ -31,14 +27,12 @@ fn listening_ports(dir: &Path) -> Vec<u16> {
 }
 
 fn installed_apps() -> Vec<String> {
-    ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].iter().map(PathBuf::from).chain([home().join("Applications")])
-        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".app").map(str::to_string)).collect()
+    os::apps()
 }
 
 pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, needs: intent::Needs) -> intent::Here {
     let dir = PathBuf::from(or_home(folder.into()));
-    let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, ..Default::default() };
+    let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
     if needs.git {
         let git = git_in(&dir);
         h.git = super::git().is_some();
@@ -110,4 +104,14 @@ pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: S
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_action_bar_knows_which_os_it_builds_commands_for() {
+        assert_eq!(here_in("", vec![], vec![], intent::Needs::default()).win, os::WINDOWS);
+    }
 }

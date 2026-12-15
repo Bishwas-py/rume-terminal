@@ -23,3 +23,11 @@ test('mdx imports and exports are left out, the prose stays', () => {
 test('import lines inside a code block are kept', () => {
   expect(markdownHtml("```js\nimport x from 'y'\n```", '/p', url)).toContain('import x from');
 });
+
+test('on Windows, relative and drive images resolve under the drive, links stay links', () => {
+  const html = markdownHtml('![a](./img/a.png) ![up](../b.png) ![abs](C:/shots/c.png) ![web](https://x.dev/l.png)', 'C:/p/alpha/docs', url);
+  expect(html).toContain('src="asset://C:/p/alpha/docs/img/a.png"');
+  expect(html).toContain('src="asset://C:/p/alpha/b.png"');
+  expect(html).toContain('src="asset://C:/shots/c.png"');
+  expect(html).toContain('src="https://x.dev/l.png"');
+});

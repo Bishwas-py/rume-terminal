@@ -6,6 +6,9 @@ mod core;
 mod harness;
 mod files;
 mod intent;
+mod os;
+
+use os::{Shell, Slash};
 mod pty;
 mod themes;
 mod transcript;
@@ -14,7 +17,7 @@ use agents::{live_agent, procs, shell_of};
 use files::project_files;
 use ask::{ask_harness, bullets, harness};
 
-use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, parse_lsof_ports, parse_ps, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
+use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, parse_ps, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
 use notify::{EventKind, RecursiveMode, Watcher};
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -276,7 +279,15 @@ fn saved_path(app: &AppHandle) -> PathBuf {
 }
 
 fn read_saved(app: &AppHandle) -> Saved {
-    std::fs::read_to_string(saved_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    parse_saved_on(os::WINDOWS, &std::fs::read_to_string(saved_path(app)).unwrap_or_default())
+}
+
+fn parse_saved_on(win: bool, json: &str) -> Saved {
+    let mut s: Saved = serde_json::from_str(json).unwrap_or_default();
+    for p in s.folders.iter_mut().chain(s.roots.iter_mut()).chain(s.hidden.iter_mut()) {
+        *p = os::slash_on(win, p);
+    }
+    s
 }
 
 fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
@@ -284,14 +295,26 @@ fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
 }
 
 fn shell() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
+    static SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SHELL.get_or_init(os::shell).clone()
+}
+
+fn shell_name() -> String {
+    Shell::label(&shell())
+}
+
+fn in_shell(cmd: &str) -> std::process::Command {
+    let sh = shell();
+    let mut c = os::command(&sh);
+    c.args(Shell::of(&sh).run(cmd));
+    c
 }
 
 fn bin_dirs() -> Vec<PathBuf> {
     let h = home();
     let mut dirs: Vec<PathBuf> = [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].iter().map(|p| h.join(p)).collect();
     dirs.extend(harness::bin_dirs(&h));
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    dirs.extend(os::system_bins());
     dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     dirs
 }
@@ -315,7 +338,7 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     let lines: Vec<&str> = activity.lines().collect();
     *st.events.lock().unwrap() = lines[lines.len().saturating_sub(20_000)..].iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let h = home();
-    let hs = h.to_string_lossy().into_owned();
+    let hs = h.slash();
     if !saved.seeded {
         let first: Vec<String> = recent.iter().map(|r| r.path.clone())
             .filter(|p| !saved.hidden.contains(p) && !saved.folders.contains(p) && Path::new(p).is_dir() && !is_root(Path::new(p), &h))
@@ -336,7 +359,7 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
             changed = true;
             match find_moved(path, saved.ids.get(&p).map(String::as_str), &h, &saved.folders) {
                 Some(new) => {
-                    let new = new.to_string_lossy().into_owned();
+                    let new = new.slash();
                     relink(&app, &st, &mut saved, &p, &new);
                     moved.push((p, new));
                 }
@@ -347,11 +370,13 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     if changed {
         let _ = write_saved(&app, &saved);
     }
-    let mut folders = vec![Folder { root: true, name: "~".into(), ..Folder::new(&hs, String::new(), 0, "zsh") }];
-    let own = saved_path(&app).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let sh = shell_name();
+    let sh = sh.as_str();
+    let mut folders = vec![Folder { root: true, name: "~".into(), ..Folder::new(&hs, String::new(), 0, sh) }];
+    let own = saved_path(&app).parent().map(|d| d.slash()).unwrap_or_default();
     let shown = |p: &String| !saved.hidden.contains(p) && (own.is_empty() || !p.starts_with(&own));
-    folders.extend(saved.roots.iter().filter(|p| **p != hs && shown(p)).map(|p| Folder { root: true, ..Folder::new(p, String::new(), 0, "zsh") }));
-    folders.extend(saved.folders.iter().filter(|p| shown(p) && !folders.iter().any(|f| &f.path == *p)).map(|p| Folder { missing: !Path::new(p).is_dir(), ..Folder::new(p, String::new(), now(), "zsh") }).collect::<Vec<_>>());
+    folders.extend(saved.roots.iter().filter(|p| **p != hs && shown(p)).map(|p| Folder { root: true, ..Folder::new(p, String::new(), 0, sh) }));
+    folders.extend(saved.folders.iter().filter(|p| shown(p) && !folders.iter().any(|f| &f.path == *p)).map(|p| Folder { missing: !Path::new(p).is_dir(), ..Folder::new(p, String::new(), now(), sh) }).collect::<Vec<_>>());
     for r in recent.into_iter().filter(|r| shown(&r.path) && Path::new(&r.path).is_dir()).take(30) {
         if let Some(f) = folders.iter_mut().find(|f| f.path == r.path) {
             if f.at < r.at {
@@ -360,10 +385,10 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
             continue;
         }
         let root = !saved.not_roots.contains(&r.path) && is_root(Path::new(&r.path), &h);
-        folders.push(Folder { root, ..Folder::new(&r.path, r.last, r.at, if root { "zsh" } else { &agent }) });
+        folders.push(Folder { root, ..Folder::new(&r.path, r.last, r.at, if root { sh } else { &agent }) });
     }
     let projects: Vec<&str> = folders.iter().filter(|f| !f.root && !f.missing).map(|f| f.path.as_str()).collect();
-    let usual = common_roots(&h).into_iter().map(|p| p.to_string_lossy().into_owned());
+    let usual = common_roots(&h).into_iter().map(|p| p.slash());
     let mut seen = std::collections::HashSet::new();
     let mut found: Vec<String> = shared_parents(&projects).into_iter().chain(usual)
         .filter(|p| seen.insert(p.to_lowercase()) && *p != hs && shown(p) && !saved.not_roots.contains(p) && !folders.iter().any(|f| f.path == *p) && is_root(Path::new(p), &h))
@@ -371,11 +396,11 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     found.sort_by_cached_key(|p| std::cmp::Reverse(project_count(Path::new(p))));
     let at = folders.iter().take_while(|f| f.root).count();
     for (i, p) in found.iter().enumerate() {
-        folders.insert(at + i, Folder { root: true, ..Folder::new(p, String::new(), 0, "zsh") });
+        folders.insert(at + i, Folder { root: true, ..Folder::new(p, String::new(), 0, sh) });
     }
     let said = read_said(&app);
     for f in folders.iter_mut().filter(|f| !f.root) {
-        f.icon = find_icon(Path::new(&f.path)).map(|p| p.to_string_lossy().into());
+        f.icon = find_icon(Path::new(&f.path)).map(|p| p.slash());
         f.category = category(Path::new(&f.path)).into();
         f.said = said.get(&f.path).map(|s| s.text.clone());
         f.pinned = saved.folders.contains(&f.path);
@@ -383,10 +408,11 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     Loaded { folders, log: saved.log, harness: harness(), indexed: saved.indexed, settings: saved.settings, moved }
 }
 
-fn folder_key(st: &App, folder: &str) -> u64 {
+fn folder_key(st: &App, home: &Path, folder: &str) -> u64 {
     let p = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).map(|p| p.at).max().unwrap_or(0);
     let e = st.events.lock().unwrap().iter().filter(|e| e.folder == folder && e.cmd.is_some()).map(|e| e.at).max().unwrap_or(0);
-    p.max(e)
+    let chat = harness::saved_in(home, folder, 1).first().map_or(0, |s| s.at);
+    p.max(e).max(chat)
 }
 
 // ponytail: one haiku call per folder whose work changed since its last statement, oldest work never re-sent.
@@ -395,7 +421,7 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
     let mut cache = read_said(&app);
     for folder in folders {
         let st = app.state::<App>();
-        let key = folder_key(&st, &folder);
+        let key = folder_key(&st, &home(), &folder);
         if cache.get(&folder).is_some_and(|s| s.key == key && key != 0) {
             continue;
         }
@@ -403,7 +429,7 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
             let last = st.events.lock().unwrap().iter().rev().find(|e| e.folder == folder && e.cmd.is_some()).map(|e| (e.cmd.clone().unwrap_or_default(), e.at));
             let f = folder.clone();
             let git = tauri::async_runtime::spawn_blocking(move || {
-                std::process::Command::new(git()?).args(["--no-optional-locks", "-C", &f, "status", "--porcelain", "--branch"]).output().ok()
+                os::command(git()?).args(["--no-optional-locks", "-C", &f, "status", "--porcelain", "--branch"]).output().ok()
                     .filter(|o| o.status.success()).and_then(|o| git_brief(&String::from_utf8_lossy(&o.stdout)))
             }).await.ok().flatten();
             fact_line(git, last.as_ref().map(|(c, at)| (c.as_str(), *at)), now())
@@ -425,7 +451,8 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
 async fn asked_statement(st: &App, folder: &str, harness: &str) -> Option<String> {
     let prompts: Vec<String> = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).rev().take(12).map(|p| format!("- asked: {}", p.text.chars().take(240).collect::<String>())).collect();
     let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(10).map(|c| format!("- ran: {c}")).collect();
-    let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).collect();
+    let chats: Vec<String> = harness::saved_in(&home(), folder, 3).into_iter().rev().map(|s| format!("- chatted with an agent: {}", s.name.chars().take(240).collect::<String>())).collect();
+    let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).chain(chats).collect();
     let prompt = format!(
         "This is what someone did in their project folder \"{}\", oldest first:\n{}\n\nWrite one sentence that tells them, when they come back, where this work stands: what they were after, and the last concrete thing that happened. Name one real fact from the list. Say only what the list proves. No preamble, no quotes, no markdown, under 26 words.",
         name_of(folder),
@@ -449,8 +476,8 @@ async fn index(app: AppHandle) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(450));
     };
     let h = home();
-    let sh = name_of(&shell());
-    let files: Vec<PathBuf> = [".zsh_history", ".bash_history", ".local/share/fish/fish_history"].iter().map(|f| h.join(f)).filter(|p| p.is_file()).collect();
+    let sh = shell_name();
+    let files: Vec<PathBuf> = [".zsh_history", ".bash_history", ".local/share/fish/fish_history", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"].iter().map(|f| h.join(f)).filter(|p| p.is_file()).collect();
     step("finding your shell", format!("{sh}, {} history file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
     let mut cmds: Vec<(u64, String)> = files.iter().flat_map(|f| parse_shell_history(&String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()))).collect();
     let n = cmds.len() as u64;
@@ -483,7 +510,9 @@ async fn index(app: AppHandle) -> Result<(), String> {
     *st.events.lock().unwrap() = events;
     let mut s = read_saved(&app);
     if !s.indexed && s.folders.len() < 3 {
-        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &h, 3 + s.folders.len())
+        let chats: Vec<(String, u64)> = st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at))
+            .chain(kept_sessions(&st).into_values().map(|k| (k.folder, k.at))).collect();
+        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &chats, &h, 3 + s.folders.len())
             .into_iter().filter(|p| !s.folders.contains(p) && !s.hidden.contains(p)).take(3 - s.folders.len()).collect();
         s.folders.extend(more);
     }
@@ -545,9 +574,10 @@ fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, Str
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.{}", now(), if ext.is_empty() { "png" } else { &ext }));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    Ok(path.slash())
 }
 
+#[cfg(not(windows))]
 #[tauri::command]
 fn dropped_paths() -> Vec<String> {
     #[cfg(target_os = "macos")]
@@ -567,18 +597,25 @@ fn dropped_paths() -> Vec<String> {
     Vec::new()
 }
 
+// The page posts the dropped files just before asking, and the message may land a moment after the ask.
+// Off the main thread: WebView2 hands over the message there.
+#[cfg(windows)]
+#[tauri::command]
+async fn dropped_paths() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        for _ in 0..40 {
+            if let Some(paths) = os::DROPPED.lock().unwrap().take() {
+                return paths;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Vec::new()
+    }).await.unwrap_or_default()
+}
+
 #[tauri::command]
 fn copy_image(path: String) -> Result<(), String> {
-    const SCRIPT: &str = r#"use framework "AppKit"
-on run argv
-  set img to current application's NSImage's alloc()'s initWithContentsOfFile:(item 1 of argv)
-  if img is missing value then error "not an image"
-  set pb to current application's NSPasteboard's generalPasteboard()
-  pb's clearContents()
-  pb's writeObjects:{img}
-end run"#;
-    let out = std::process::Command::new("/usr/bin/osascript").args(["-e", SCRIPT, &path]).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+    os::copy_image(&path)
 }
 
 #[tauri::command]
@@ -599,12 +636,12 @@ fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
         .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten());
     let mut out = Vec::new();
     for project in dirs {
-        let dir_name = project.file_name().to_string_lossy().into_owned();
+        let dir_name = project.file_name().slash();
         let folder = folders.iter().find(|f| path_slug(f) == dir_name).cloned().unwrap_or_default();
         for session in std::fs::read_dir(project.path()).into_iter().flatten().flatten() {
             for img in std::fs::read_dir(session.path().join("images")).into_iter().flatten().flatten() {
                 let at = img.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-                out.push((img.path().to_string_lossy().into_owned(), at, folder.clone()));
+                out.push((img.path().slash(), at, folder.clone()));
             }
         }
     }
@@ -629,9 +666,32 @@ async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, 
 }
 
 
+fn stash(file: &Path, page: &str) {
+    let _ = std::fs::write(file, page);
+}
+
+fn unstash(file: &Path) -> Option<String> {
+    let page = std::fs::read_to_string(file).ok();
+    let _ = std::fs::remove_file(file);
+    page
+}
+
+fn page_path(app: &AppHandle) -> PathBuf {
+    saved_path(app).with_file_name("page.json")
+}
+
+// WebView2 can drop local storage it has not written to disk yet when the app exits, so the page hands it over first
 #[tauri::command]
-fn quit_now(app: AppHandle) {
+fn quit_now(app: AppHandle, page: Option<String>) {
+    if let Some(p) = page {
+        stash(&page_path(&app), &p);
+    }
     app.exit(0);
+}
+
+#[tauri::command]
+fn kept_page(app: AppHandle) -> Option<String> {
+    unstash(&page_path(&app))
 }
 
 #[tauri::command]
@@ -660,12 +720,12 @@ async fn clone_repo(text: String, root: String) -> Result<Option<String>, String
     let Some((url, name)) = repo_in(&text) else { return Ok(None) };
     let path = Path::new(&root).join(&name);
     if path.is_dir() {
-        return Ok(Some(path.to_string_lossy().into_owned()));
+        return Ok(Some(path.slash()));
     }
-    let bin = git().ok_or(NO_GIT)?;
+    let bin = git().ok_or_else(|| os::no_git(os::WINDOWS))?;
     let (r, n) = (root.clone(), name.clone());
     let out = tauri::async_runtime::spawn_blocking(move || {
-        std::process::Command::new(bin).args(["clone", &url, &n]).current_dir(&r).output()
+        os::command(bin).args(["clone", &url, &n]).current_dir(&r).output()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -674,13 +734,11 @@ async fn clone_repo(text: String, root: String) -> Result<Option<String>, String
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git clone failed").trim().to_string());
     }
-    Ok(Some(path.to_string_lossy().into_owned()))
+    Ok(Some(path.slash()))
 }
 
-const NO_GIT: &str = "git isn't on this Mac";
-
 fn git() -> Option<PathBuf> {
-    pick_git(|p| p.is_file())
+    pick_git(&os::git_candidates(), |p| p.is_file())
 }
 
 #[tauri::command]
@@ -690,34 +748,23 @@ fn git_ready() -> bool {
 
 #[tauri::command]
 fn install_git() -> Result<(), String> {
-    std::process::Command::new("/usr/bin/xcode-select").arg("--install").status().map_err(|e| e.to_string())?;
-    std::thread::spawn(|| {
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            let up = std::process::Command::new("pgrep").args(["-f", "Install Command Line Developer Tools"]).output().is_ok_and(|o| o.status.success());
-            if up {
-                let _ = std::process::Command::new("open").arg("/System/Library/CoreServices/Install Command Line Developer Tools.app").status();
-                return;
-            }
-        }
-    });
-    Ok(())
+    os::install_git()
 }
 
 fn stdout(args: &[&str]) -> String {
-    std::process::Command::new(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    os::command(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
 fn git_in(dir: &Path) -> impl Fn(&[&str]) -> String + '_ {
     let bin = git();
     move |args: &[&str]| {
-        bin.as_ref().and_then(|b| std::process::Command::new(b).args(args).current_dir(dir).output().ok())
+        bin.as_ref().and_then(|b| os::command(b).args(args).current_dir(dir).output().ok())
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default()
     }
 }
 
 fn or_home(folder: String) -> String {
-    if folder.is_empty() { home().to_string_lossy().into_owned() } else { folder }
+    if folder.is_empty() { home().slash() } else { folder }
 }
 
 fn folder_context(dir: &Path) -> String {
@@ -738,7 +785,7 @@ fn folder_context(dir: &Path) -> String {
         }
     }
     let mut files: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+        .map(|e| e.file_name().slash()).filter(|n| !n.starts_with('.')).collect();
     files.sort();
     files.truncate(40);
     parts.push(format!("files: {}", files.join(", ")));
@@ -755,12 +802,13 @@ async fn command_for(request: String, folder: String, projects: Vec<String>, see
             format!("Links and files recently shown in their terminal, newest last. Use one only when the request clearly refers to something shown there (the preview, that page, that link); otherwise ignore this list:\n{}\n\n", bullets(&seen))
         };
         let here = folder_context(Path::new(&folder));
+        let (machine, sh, launch) = (os::MACHINE, shell_name(), os::launch_hint(os::WINDOWS));
         let prompt = format!(
-            "You are the action bar of a Mac terminal app. Make the request happen; never just print information.\n\
+            "You are the action bar of a {machine} terminal app. Make the request happen; never just print information.\n\
              Request: {request}\n\n\
              If it means finding or opening one of their projects, reply exactly: OPEN <absolute path>\n\
              If it means finding earlier work inside the app (a Claude session or conversation, a prompt, a note, a file), reply exactly: FIND <the few words to search for>\n\
-             Otherwise reply one zsh command that does it, run from {folder}. Launch Mac apps with open -a.\n\
+             Otherwise reply one {sh} command that does it, run from {folder}. {launch}\n\
              Read the folder's current state below and include every step the request needs to succeed from that state, \
              chained with &&. Where a step needs words (a message, a name), write real ones from the actual content.\n\n\
              The folder right now:\n{here}\n\n\
@@ -781,10 +829,18 @@ async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
     let live: Vec<(RunView, u32)> = st.runs.lock().unwrap().values_mut()
         .filter_map(|r| matches!(r.child.try_wait(), Ok(None)).then(|| (r.view.clone(), r.child.id()))).collect();
     let mut list = tauri::async_runtime::spawn_blocking(move || {
-        let home = home().to_string_lossy().into_owned();
+        let home = home().slash();
         live.into_iter().map(|(mut v, pid)| {
             let tail = std::fs::read(&v.log).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(4096)..]).into_owned()).unwrap_or_default();
-            let lsof = if tail.trim().is_empty() { stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"]) } else { String::new() };
+            let lsof = if !tail.trim().is_empty() {
+                String::new()
+            } else if os::WINDOWS {
+                // no lsof: the folder the run works in, written the way lsof lists it
+                let tree: Vec<u32> = std::iter::once(pid).chain(procs().iter().filter(|p| p.ppid == pid).map(|p| p.pid)).collect();
+                os::cwd_of(&tree).values().map(|c| format!("n{c}\n")).collect()
+            } else {
+                stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"])
+            };
             v.doing = live_line(&tail, &lsof, &home, |p| std::path::Path::new(p).is_dir());
             v
         }).collect::<Vec<_>>()
@@ -841,7 +897,7 @@ fn history_opened(app: AppHandle, id: String) {
 #[tauri::command]
 fn stop_run(app: AppHandle, st: State<'_, App>, key: String) {
     if let Some(mut r) = st.runs.lock().unwrap().remove(&key) {
-        let _ = std::process::Command::new("kill").args(["-TERM", &format!("-{}", r.child.id())]).status();
+        os::stop_tree(r.child.id());
         let _ = r.child.wait();
         past_state(&app, &r.view.id, "stopped");
     }
@@ -864,10 +920,10 @@ async fn run_command(app: AppHandle, cmd: String, title: String, folder: String)
         let log = dir.join(format!("{id}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
-        let child = std::os::unix::process::CommandExt::process_group(std::process::Command::new(shell()).args(["-lc", &cmd]).current_dir(&folder), 0)
+        let child = os::own_group(in_shell(&cmd).current_dir(&folder))
             .stdin(std::process::Stdio::null()).stdout(out).stderr(err).spawn().map_err(|e| e.to_string())?;
         let title = if title.trim().is_empty() { cmd.clone() } else { title.trim().to_string() };
-        let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.to_string_lossy().into_owned(), doing: String::new() };
+        let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.slash(), doing: String::new() };
         runs.insert(key.clone(), Run { view: view.clone(), child });
         view
     };
@@ -948,7 +1004,7 @@ fn add_folder(app: AppHandle, path: String) -> Result<(Option<String>, String), 
         s.folders.insert(0, path.clone());
     }
     write_saved(&app, &s)?;
-    Ok((find_icon(Path::new(&path)).map(|p| p.to_string_lossy().into()), category(Path::new(&path)).into()))
+    Ok((find_icon(Path::new(&path)).map(|p| p.slash()), category(Path::new(&path)).into()))
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -979,22 +1035,21 @@ impl Default for Settings {
     }
 }
 
-static INODES: std::sync::LazyLock<Mutex<HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+static INODES: std::sync::LazyLock<Mutex<HashMap<String, file_id::FileId>>> = std::sync::LazyLock::new(Default::default);
 
 fn folder_moves(paths: &[String]) -> Vec<(String, Option<String>)> {
-    use std::os::unix::fs::MetadataExt;
     let mut known = INODES.lock().unwrap();
     let mut moves = Vec::new();
     for p in paths {
-        if let Ok(m) = std::fs::metadata(p) {
-            known.insert(p.clone(), m.ino());
+        if let Some(id) = os::file_key(Path::new(p)) {
+            known.insert(p.clone(), id);
             continue;
         }
         let Some(ino) = known.remove(p) else { continue };
         let renamed = Path::new(p).parent().and_then(|dir| std::fs::read_dir(dir).ok()).and_then(|entries| {
-            entries.flatten().map(|e| e.path()).find(|e| e.is_dir() && std::fs::metadata(e).is_ok_and(|m| m.ino() == ino))
+            entries.flatten().map(|e| e.path()).find(|e| e.is_dir() && os::file_key(e) == Some(ino))
         });
-        let renamed = renamed.map(|r| r.to_string_lossy().into_owned());
+        let renamed = renamed.map(|r| r.slash());
         if let Some(r) = &renamed {
             known.insert(r.clone(), ino);
         }
@@ -1108,7 +1163,7 @@ async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: S
         None => {
             let (f, b) = (folder.clone(), branch.clone());
             let out = tauri::async_runtime::spawn_blocking(move || {
-                std::process::Command::new(shell()).args(["-lc", &format!("gh pr view {} --json number,url,state", shell_quote(&b))]).current_dir(&f).output()
+                in_shell(&format!("gh pr view {} --json number,url,state", os::sh_arg(&b))).current_dir(&f).output()
             })
             .await;
             let pr = out.ok().and_then(|o| o.ok()).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).filter(|v| v["state"] == "OPEN").and_then(|v| {
@@ -1281,7 +1336,7 @@ async fn folder_sessions(folder: String) -> Vec<SavedSession> {
     tauri::async_runtime::spawn_blocking(move || {
         harness::saved_in(&home(), &folder, 12).into_iter()
             .filter(|s| !s.name.is_empty())
-            .map(|s| SavedSession { file: s.file.to_string_lossy().into_owned(), name: s.name, at: s.at })
+            .map(|s| SavedSession { file: s.file.slash(), name: s.name, at: s.at })
             .collect()
     })
     .await
@@ -1290,24 +1345,7 @@ async fn folder_sessions(folder: String) -> Vec<SavedSession> {
 
 #[tauri::command]
 fn look_up(window: tauri::WebviewWindow, word: String, x: f64, y: f64, font: String, size: f64) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let view = window.ns_view().map_err(|e| e.to_string())? as usize;
-        window.run_on_main_thread(move || unsafe {
-            use objc2::{msg_send, runtime::AnyObject, AnyThread};
-            use objc2_app_kit::{NSFont, NSFontAttributeName};
-            use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSString};
-            let view = view as *mut AnyObject;
-            let bounds: NSRect = msg_send![view, bounds];
-            let flipped: bool = msg_send![view, isFlipped];
-            let at = NSPoint::new(x, if flipped { y } else { bounds.size.height - y });
-            let face = NSFont::fontWithName_size(&NSString::from_str(&font), size).or_else(|| NSFont::userFixedPitchFontOfSize(size));
-            let attrs = face.map(|f| NSDictionary::from_slices(&[NSFontAttributeName], &[&*f as &AnyObject]));
-            let text = NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(&word), attrs.as_deref());
-            let _: () = msg_send![view, showDefinitionForAttributedString: &*text, atPoint: at];
-        }).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    os::look_up(&window, word, x, y, font, size)
 }
 
 #[tauri::command]
@@ -1333,7 +1371,7 @@ async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<
         }
         let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
         let files = parse_lsof_files(&stdout(&["lsof", "-a", "-p", &list, "-d", "1", "-Fptn"]));
-        let ports = parse_lsof_ports(&stdout(&["lsof", "-a", "-p", &list, "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-Fpn"]));
+        let ports: HashMap<u32, Vec<u16>> = os::listening().into_iter().filter(|(p, _)| pids.contains(p)).collect();
         let mut tasks = find_tasks(&procs, &shells, &files, &ports);
         for t in &mut tasks {
             t.name = agents::run_label(&t.cmd, t.secs, &ai, &folder);
@@ -1344,14 +1382,44 @@ async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<
     .map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct Platform {
+    win: bool,
+    pc: bool,
+    home: String,
+    machine: &'static str,
+    files: &'static str,
+    shell: String,
+    keys: HashMap<String, String>,
+    controls: bool,
+    git_help: (&'static str, &'static str),
+}
+
+#[tauri::command]
+fn platform() -> Platform {
+    let keys = os::keys().into_iter().map(|(id, _, accel)| (id, accel)).collect();
+    Platform { win: os::WINDOWS, pc: os::PC, home: home().slash(), machine: os::MACHINE, files: os::FILES, shell: shell_name(), keys, controls: os::OWN_CONTROLS, git_help: os::GIT_HELP }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // a second launch shows the open window: two copies would each save their own folder list over the other's.
+    // The Mac already brings the running app forward, and a preview opened with `open -n` must still start.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(tauri_plugin_window_state::StateFlags::all() & !tauri_plugin_window_state::StateFlags::DECORATIONS).build())
         .manage(App::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
@@ -1359,13 +1427,24 @@ pub fn run() {
                     move_old_data(&parent.join("net.webmatrices.burrow"), &dir);
                 }
             }
+            // the Mac reaches other disks through /Volumes; Windows names each drive, so each one is allowed
+            if os::WINDOWS {
+                for d in b'A'..=b'Z' {
+                    let root = format!("{}:/", d as char);
+                    if std::path::Path::new(&root).is_dir() {
+                        let _ = app.asset_protocol_scope().allow_directory(&root, true);
+                    }
+                }
+            }
+            os::main_window(app)?;
             Ok(())
-        })
-        .menu(menu)
+        });
+    let builder = if os::MENU_BAR { builder.menu(menu) } else { builder };
+    builder
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::paste_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, kept_page, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
@@ -1376,8 +1455,26 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_saved_as_verbatim_windows_paths_load_forward_slashed() {
+        let s = parse_saved_on(true, r#"{"folders":["\\\\?\\C:\\Users\\me"],"roots":["C:\\code"],"hidden":["\\\\?\\c:\\old"]}"#);
+        assert_eq!(s.folders, ["C:/Users/me"]);
+        assert_eq!(s.roots, ["C:/code"]);
+        assert_eq!(s.hidden, ["C:/old"]);
+        assert_eq!(parse_saved_on(false, r#"{"folders":["/p/alpha"]}"#).folders, ["/p/alpha"]);
+    }
     use crate::ask::{answer_args, answers, qq_prompt, Tab};
     use crate::files::diff_of;
+
+    #[test]
+    fn the_page_handed_over_at_quit_comes_back_once() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("page.json");
+        stash(&file, r#"{"rume-screen-/p":"hello"}"#);
+        assert_eq!(unstash(&file).as_deref(), Some(r#"{"rume-screen-/p":"hello"}"#));
+        assert_eq!(unstash(&file), None);
+    }
 
     #[test]
     fn quick_questions_cannot_run_or_change_anything() {
@@ -1391,6 +1488,21 @@ mod tests {
         assert_eq!(codex.first(), Some(&"exec"));
         assert_eq!(codex.last(), Some(&"-"));
         assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+    }
+
+    #[test]
+    fn a_newer_agent_chat_in_a_folder_makes_last_time_stale() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let db = rusqlite::Connection::open(home.path().join(".codex/state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "create table threads (id text, cwd text, name text, title text, first_user_message text, updated_at_ms integer, updated_at integer, rollout_path text, archived integer);
+             insert into threads values ('t1', '/p/alpha', '', '', 'fix the login bug', 9000, 9, '/r/t1', 0);",
+        ).unwrap();
+        let st = App::default();
+        st.events.lock().unwrap().push(Event { at: 100, folder: "/p/alpha".into(), cmd: Some("codex resume t0".into()) });
+        assert_eq!(folder_key(&st, home.path(), "/p/alpha"), 9000);
+        assert_eq!(folder_key(&st, home.path(), "/p/beta"), 0);
     }
 
     #[test]
@@ -1414,7 +1526,7 @@ mod tests {
         for n in ["a", "b", "c"] {
             std::fs::create_dir_all(d.join(n)).unwrap();
         }
-        let s = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let s = |n: &str| d.join(n).slash();
         let all = vec![s("a"), s("b"), s("c")];
         assert!(folder_moves(&all).is_empty());
         std::fs::rename(d.join("a"), d.join("a2")).unwrap();
@@ -1432,7 +1544,7 @@ mod tests {
         std::fs::create_dir_all(d.join("repo")).unwrap();
         std::fs::create_dir_all(d.join("plain")).unwrap();
         let repo = d.join("repo");
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap().status.success());
+        let git = |args: &[&str]| assert!(os::command("git").args(args).current_dir(&repo).output().unwrap().status.success());
         git(&["init", "-q"]);
         std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(repo.join("same.txt"), "same\n").unwrap();
@@ -1441,7 +1553,7 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "one\nthree\n").unwrap();
         std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
         std::fs::write(d.join("plain/b.txt"), "b\n").unwrap();
-        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        let s = |p: PathBuf| p.slash();
 
         let edit = diff_of(&s(repo.join("a.txt"))).unwrap();
         assert!(edit.contains("-two") && edit.contains("+three"), "{edit}");
@@ -1452,6 +1564,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // runs the zsh hook
     fn shell_hook_reads_branch_without_git() {
         let d = std::env::temp_dir().join(format!("rume-hook-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -1460,15 +1573,17 @@ mod tests {
         std::fs::write(d.join("repo/.git/HEAD"), "ref: refs/heads/feat/search\n").unwrap();
         std::fs::create_dir_all(d.join("detached/.git")).unwrap();
         std::fs::write(d.join("detached/.git/HEAD"), "3f2a9c1d00aa\n").unwrap();
-        std::fs::write(d.join("zshrc"), include_str!("../shell/zshrc")).unwrap();
-        let run = |dir: &str| {
-            let out = std::process::Command::new("/bin/zsh").args(["-f", "-c", &format!("HOME={0}; source {0}/zshrc; cd {0}/{dir}; _rume_branch", d.display())])
-                .env("PATH", "/nonexistent").output().unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        assert_eq!(run("repo/src/deep"), "feat/search");
-        assert_eq!(run("detached"), "3f2a9c1");
-        assert_eq!(run(""), "");
+        std::fs::write(d.join("rume.sh"), include_str!("../shell/rume.sh")).unwrap();
+        for sh in ["/bin/zsh", "/bin/bash"] {
+            let run = |dir: &str| {
+                let out = os::command(sh).args(["-c", &format!("HOME={0}; . {0}/rume.sh; cd {0}/{dir}; _rume_branch", d.display())])
+                    .env("PATH", "/nonexistent").output().unwrap();
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+            assert_eq!(run("repo/src/deep"), "feat/search", "{sh}");
+            assert_eq!(run("detached"), "3f2a9c1", "{sh}");
+            assert_eq!(run(""), "", "{sh}");
+        }
     }
 
     #[test]
@@ -1489,6 +1604,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // fakes an agent with a shell script
     fn a_harness_counts_only_when_it_answers_in_time() {
         let t = std::time::Duration::from_secs(2);
         assert!(answers(Path::new("/bin/cat"), &[], "ok", t));
@@ -1501,7 +1617,7 @@ mod tests {
     #[test]
     fn folder_context_shows_uncommitted_work_and_files() {
         let d = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| { std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap(); };
+        let git = |args: &[&str]| { os::command("git").args(args).current_dir(d.path()).output().unwrap(); };
         git(&["init", "-q", "-b", "main"]);
         std::fs::write(d.path().join("notes.txt"), "first line\n").unwrap();
         let ctx = folder_context(d.path());

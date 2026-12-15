@@ -1,0 +1,68 @@
+name: Windows
+
+# Tests and builds the Windows installer on every pull request. A version tag (v*) also attaches it to that
+# release as Rume-Terminal-Setup.exe (a manual run can name an existing release instead), so releases/latest/download/Rume-Terminal-Setup.exe always points at the newest.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to attach the installer to, e.g. v0.1.0
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install
+        run: bun install
+
+      - name: Check the page
+        run: bun run check
+
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build the installer
+        run: bunx tauri build --bundles nsis
+
+      - name: Name it for the download link
+        shell: pwsh
+        run: Copy-Item (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName Rume-Terminal-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rume-Terminal-Setup
+          path: Rume-Terminal-Setup.exe
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.ref_name }}
+        # a tag without a release yet gets a draft one, so publishing it stays a person's choice
+        run: |
+          gh release view "$env:TAG" > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { gh release create "$env:TAG" --draft --generate-notes }
+          gh release upload "$env:TAG" Rume-Terminal-Setup.exe --clobber
+        shell: pwsh

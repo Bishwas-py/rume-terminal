@@ -4,6 +4,7 @@
   import { Text, Transaction } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import { fileIcon } from '$lib/fileicons';
+  import { base, keyLabel, mod, within } from '$lib/os.svelte';
   import { createEditor, nextMatch } from '$lib/editor';
   import { markdownHtml } from '$lib/markdown';
   import { convertFileSrc } from '@tauri-apps/api/core';
@@ -90,7 +91,8 @@
     stale = false;
   }
 
-  const rel = $derived(path.startsWith(folder + '/') ? path.slice(folder.length + 1) : path);
+  const rel = $derived(within(path, folder) ? path.slice(folder.length + 1) : path);
+  const saveKey = $derived(keyLabel('CmdOrCtrl+S'));
   const changes = $derived(
     (diff ?? '').split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|similarity|rename )/.test(l)).filter(Boolean),
   );
@@ -127,8 +129,8 @@
   <div class="head">
     <span class="clip" title={path}><span class="ficon">{@html fileIcon(path)}</span>{rel}</span>
     {#if failed}<span class="del small">couldn't save: {failed}</span>
-    {:else if stale}<span class="small">changed on disk. <button class="link" onclick={reload}>load it</button> or ⌘S keeps yours</span>
-    {:else if edited}<span class="dim small">edited · ⌘S saves</span>{/if}
+    {:else if stale}<span class="small">changed on disk. <button class="link" onclick={reload}>load it</button> or {saveKey} keeps yours</span>
+    {:else if edited}<span class="dim small">edited · {saveKey} saves</span>{/if}
     {#if tools}<span class="tools">{@render tools()}</span>{/if}
     <span class="views" role="tablist">
       {#if markdown}<button role="tab" aria-selected={shown === 'preview'} class:on={shown === 'preview'} onclick={showPreview}>preview</button>{/if}
