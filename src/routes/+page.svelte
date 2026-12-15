@@ -915,6 +915,7 @@
     else root.removeProperty('--term-font');
     window.dispatchEvent(new Event('rume-theme'));
   }
+  let minZoom = 0;
   function setSettings(s: Settings) {
     settings = {
       ...s,
@@ -923,7 +924,10 @@
       panel_size: s.panel_size && +s.panel_size !== 100 ? Math.min(200, Math.max(50, Math.round(+s.panel_size))) : 0,
     };
     const z = (settings.panel_size || 100) / 100;
-    getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
+    if (z !== minZoom) {
+      minZoom = z;
+      getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
+    }
     paint();
     invoke('set_settings', { settings: $state.snapshot(settings) });
   }
