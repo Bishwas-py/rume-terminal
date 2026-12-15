@@ -500,26 +500,6 @@ pub const GIT_HELP: (&str, &str) = if WINDOWS {
     ("Apple's free developer tools add it", "Install developer tools")
 };
 
-// Mica only tints with the wallpaper. Acrylic is Windows 11's own frosted glass, like the Mac's; the older Blur
-// composes over black on current Windows 11 with a real GPU. Rume's own colours sit on top.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn backdrop(see_through: u8) -> tauri::window::Effect {
-    if see_through > 0 { tauri::window::Effect::Acrylic } else { tauri::window::Effect::Mica }
-}
-
-#[cfg(windows)]
-fn backdrop_effects(see_through: u8) -> tauri::utils::config::WindowEffectsConfig {
-    use tauri::window::{Color, EffectState, EffectsBuilder};
-    EffectsBuilder::new().effect(backdrop(see_through)).state(EffectState::Active).color(Color(0, 0, 0, 0)).build()
-}
-
-#[cfg(windows)]
-pub fn set_backdrop(app: &tauri::AppHandle, see_through: u8) {
-    use tauri::Manager;
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_effects(backdrop_effects(see_through));
-    }
-}
 
 pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
@@ -536,8 +516,9 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
     let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
         .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
     #[cfg(windows)]
-    let w = w.decorations(false).browser_accelerator_keys(false)
-        .effects(backdrop_effects(crate::read_saved(app.handle()).settings.see_through));
+    // No backdrop: Windows draws Mica and Acrylic only on the window in front, and reapplying one re-lays out the frame.
+    // A clear window shows what is behind it, focused or not; see-through is the page's own opacity.
+    let w = w.decorations(false).browser_accelerator_keys(false);
     // Linux: Rume draws its own title bar and window buttons (as on Windows) instead of the desktop's frame plus a menu bar.
     #[cfg(target_os = "linux")]
     let w = w.decorations(false);
@@ -801,13 +782,6 @@ I    1260    1259    1259       2000  cons5     197608 07:04:06 /usr/bin/sh";
         let accel = |win: bool| keys_on(win).into_iter().find(|k| k.0 == "quit").unwrap().2;
         assert_eq!(accel(true), "Ctrl+Q");
         assert_eq!(accel(false), "CmdOrCtrl+Q");
-    }
-
-    #[test]
-    fn a_see_through_windows_window_blurs_what_is_behind_it() {
-        use tauri::window::Effect;
-        assert!(matches!(backdrop(15), Effect::Acrylic));
-        assert!(matches!(backdrop(0), Effect::Mica));
     }
 
     #[test]

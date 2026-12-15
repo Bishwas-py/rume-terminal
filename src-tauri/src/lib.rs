@@ -1082,8 +1082,6 @@ fn hide_folder(app: AppHandle, path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    #[cfg(windows)]
-    os::set_backdrop(&app, settings.see_through);
     let mut s = read_saved(&app);
     s.settings = settings;
     write_saved(&app, &s)
