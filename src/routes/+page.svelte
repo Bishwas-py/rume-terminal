@@ -1266,8 +1266,11 @@
         else if (t) { const id = barTabs[+t[1] - 1]; if (id) show(id); }
         else MENU[payload]?.();
       }));
-      offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
+      offs.push(await listen<[string, string, number]>('pty', ({ payload: [id, data, bytes] }) => {
+        const parsed = () => invoke('pty_parsed', { id, bytes }).catch(() => {});
+        if (!terms[id]) parsed();
         terms[id]?.write(data, () => {
+          parsed();
           if (!picks[id]?.length) return;
           if (terms[id]?.atShell() && !terms[id]?.atPrompt()) picks[id] = [];
           else if (id === sid) placePicks();

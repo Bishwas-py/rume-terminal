@@ -32,6 +32,7 @@ struct Session {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     line: String,
     folder: String,
+    backlog: Arc<pty::Backlog>,
 }
 
 fn tab_folder(st: &App, id: &str) -> String {
@@ -1372,7 +1373,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::tab_busy, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::tab_busy, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_parsed, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
