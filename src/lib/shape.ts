@@ -55,8 +55,8 @@ export function prose(text: string): Block[] {
   parts.forEach((part, i) => {
     if (i % 2) return void (part.trim() && blocks.push({ kind: 'code', text: part.replace(/\n$/, '') }));
     for (const para of part.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)) {
-      const segs = para.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((s) =>
-        s.startsWith('`') ? { text: s.slice(1, -1), tag: 'code' as const } : s.startsWith('**') ? { text: s.slice(2, -2), tag: 'bold' as const } : { text: s });
+      const segs = para.split(/(`[^`]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((s) =>
+        s.startsWith('`') ? { text: s.slice(1, -1).replace(/\n\s*/g, ''), tag: 'code' as const } : s.startsWith('**') ? { text: s.slice(2, -2), tag: 'bold' as const } : { text: s });
       blocks.push({ kind: 'para', segs });
     }
   });

@@ -20,6 +20,7 @@ test('answers split into paragraphs, code blocks, inline code and bold', () => {
   expect(prose('```bash\nls -la\npwd\n```')).toEqual([{ kind: 'code', text: 'ls -la\npwd' }]);
   expect(prose('plain answer')).toEqual([{ kind: 'para', segs: [{ text: 'plain answer' }] }]);
   expect(prose('line one\nline two')).toEqual([{ kind: 'para', segs: [{ text: 'line one\nline two' }] }]);
+  expect(prose('It is `/p/alpha-\nbeta/dist`. Done')).toEqual([{ kind: 'para', segs: [{ text: 'It is ' }, { text: '/p/alpha-beta/dist', tag: 'code' }, { text: '. Done' }] }]);
 });
 
 test('output lines are marked by token type', () => {

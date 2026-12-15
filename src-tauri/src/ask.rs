@@ -113,8 +113,8 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
          No preamble, no recap, no headings, no lists. Use a technical word only when the answer cannot be said without it, \
          and then say what it means in a few words. If the context below does not cover it, answer from what you know, \
          or look it up if you can. You can only answer: never run, change or create anything.\n\
-         Formatting: wrap file names, paths and short code in `backticks`. Put a command they could run on its own in a \
-         ``` block. Bold the one most important phrase with **double stars**. Nothing else.\n\
+         Formatting: wrap file names and short code inside a sentence in `backticks`. Put a path, command or snippet \
+         they would copy on its own line in a ``` block, never wrapped across lines. Bold the one most important phrase with **double stars**. Nothing else.\n\
          Words like \"this session\", \"current session\", \"active session\", \"this work\", \"this run\" or \"this\" mean \
          the active tab below, not the folder as a whole.\n\n"
     );
