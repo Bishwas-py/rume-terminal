@@ -20,7 +20,8 @@ running | xargs kill 2>/dev/null || true
 sleep 1
 rm -rf "$APP"
 ditto "$BUILD" "$APP"
-codesign --force --deep -s - --identifier net.webmatrices.rume "$APP" 2>/dev/null
+IDENTITY="$(sh "$(dirname "$0")/identity.sh")"
+codesign --force --deep -s "${IDENTITY:--}" --identifier net.webmatrices.rume "$APP" 2>/dev/null
 xattr -w com.apple.metadata:kMDItemKeywords '("rume","rumi","rum","terminal","claude","shell")' "$APP"
 "$LS" -u "$BUILD" 2>/dev/null || true
 "$LS" -f "$APP"
