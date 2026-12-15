@@ -278,9 +278,10 @@
   }
   async function tell(n: Notice) {
     if (await getCurrentWindow().isFocused()) {
+      if (n.kind === 'ready') return openNotice(n);
       notice = n;
       clearTimeout(noticeTimer);
-      noticeTimer = setTimeout(() => (notice = null), n.kind === 'ready' ? 30000 : 10000);
+      noticeTimer = setTimeout(() => (notice = null), 10000);
       return;
     }
     waiting = n;
@@ -1611,7 +1612,7 @@
 {/if}
 
 {#if searching}
-  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
+  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
 {#snippet findbox()}
   <div class="findbar">

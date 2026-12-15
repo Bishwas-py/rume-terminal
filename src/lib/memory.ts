@@ -33,5 +33,8 @@ export function recents(past: Past[], now: number, folder: string, n = 6): Recen
   return [...all.filter((r) => r.folder === folder), ...all.filter((r) => r.folder !== folder)].slice(0, n);
 }
 
+export const whenReady = ({ risky, here, onIt }: { risky: boolean; here: boolean; onIt: boolean }) =>
+  here && !risky ? 'run' : here && onIt ? 'ask' : 'hold';
+
 export const isQuestion = (text: string) =>
   /\?\s*$/.test(text.trim()) || /^(what|what's|whats|why|how|which|where|who|when)\b/i.test(text.trim());
