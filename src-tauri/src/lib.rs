@@ -732,6 +732,10 @@ fn folder_context(dir: &Path) -> String {
             let full = git(&["diff", "HEAD"]);
             parts.push(format!("diff (start):\n{}", full.chars().take(3000).collect::<String>()));
         }
+        let remotes: Vec<String> = git(&["remote", "-v"]).lines().filter(|l| l.ends_with("(fetch)")).map(|l| core::masked(l.trim_end_matches(" (fetch)")).replace('\t', " ")).collect();
+        if !remotes.is_empty() {
+            parts.push(format!("remotes:\n{}", remotes.join("\n")));
+        }
         let last = git(&["log", "-3", "--oneline"]);
         if !last.is_empty() {
             parts.push(format!("recent commits:\n{last}"));
@@ -1503,8 +1507,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| { std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap(); };
         git(&["init", "-q", "-b", "main"]);
+        git(&["remote", "add", "origin", "https://code.acme.test/acme/alpha.git"]);
+        git(&["remote", "add", "mirror", "https://sam:secret123@git.example.com/alpha.git"]);
         std::fs::write(d.path().join("notes.txt"), "first line\n").unwrap();
         let ctx = folder_context(d.path());
+        assert!(ctx.contains("origin https://code.acme.test/acme/alpha.git"), "{ctx}");
+        assert!(ctx.contains("mirror https://***@git.example.com/alpha.git"), "{ctx}");
+        assert!(!ctx.contains("secret123"), "{ctx}");
         assert!(ctx.contains("main"), "{ctx}");
         assert!(ctx.contains("?? notes.txt"), "{ctx}");
         assert!(ctx.contains("files: notes.txt"), "{ctx}");

@@ -51,13 +51,13 @@ pub(crate) async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, 
     Ok(found)
 }
 
-fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
+fn run_harness(h: &str, prompt: &str, args: &[&str], dir: &Path) -> Result<String, String> {
     let dirs = bin_dirs();
     let bin = find_bin(h, &dirs).ok_or_else(|| format!("{h} is not installed"))?;
     let mut child = std::process::Command::new(bin)
         .args(args)
         .env("PATH", std::env::join_paths(&dirs).unwrap_or_default())
-        .current_dir(home())
+        .current_dir(dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -71,18 +71,18 @@ fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>) -> Result<String, String> {
-    run_harness(h, prompt, &args_for(h)).or_else(|first| {
-        answering().filter(|o| o.bin != h).find_map(|o| run_harness(o.bin, prompt, &args_for(o.bin)).ok()).ok_or(first)
+fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>, dir: &Path) -> Result<String, String> {
+    run_harness(h, prompt, &args_for(h), dir).or_else(|first| {
+        answering().filter(|o| o.bin != h).find_map(|o| run_harness(o.bin, prompt, &args_for(o.bin), dir).ok()).ok_or(first)
     })
 }
 
 pub(crate) fn ask_harness(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, harness_args)
+    ask_with(h, prompt, harness_args, &home())
 }
 
-pub(crate) fn ask_only(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, answer_args)
+pub(crate) fn ask_only(h: &str, prompt: &str, dir: &Path) -> Result<String, String> {
+    ask_with(h, prompt, answer_args, dir)
 }
 
 pub(crate) fn bullets(items: &[String]) -> String {
@@ -160,7 +160,8 @@ pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: St
             active.asked = agent.live_transcript(&home(), pid).map(|t| transcript::last_asks(&t, 3)).unwrap_or_default();
             active.agent = agent.bin.into();
         }
-        ask_only(&harness, &qq_prompt(&query, &name_of(&folder), &here, &cmds, &prompts, &doing, &active))
+        let dir = nearest_dir(Path::new(&folder));
+        ask_only(&harness, &qq_prompt(&query, &format!("{} ({})", name_of(&folder), dir.display()), &here, &cmds, &prompts, &doing, &active), &dir)
     })
     .await
     .map_err(|e| e.to_string())?
