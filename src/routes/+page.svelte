@@ -19,7 +19,7 @@
   import { seenLinks } from '$lib/shape';
   import { copyText } from '$lib/copy.svelte';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf, working } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -335,7 +335,7 @@
     setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
   }
   async function suggestNow(id = sid) {
-    if (!id) return;
+    if (!id || !terms[id]?.atPrompt()) return;
     picks[id] = await invoke<Pick[]>('suggest_now', { id });
     pickAt = 0;
     placePicks();
@@ -594,10 +594,9 @@
   function placePicks() {
     setTimeout(() => {
       const c = terms[sid]?.cursorRow();
-      if (!c || !curPicks.length) return (pickTop = null);
-      const tall = (curPicks.length + 1) * c.height;
+      if (!c) return (pickTop = null);
       rowH = c.height;
-      pickTop = c.top + c.height + tall > screenH ? c.top - tall : c.top + c.height;
+      pickTop = picksTop({ atPrompt: !!terms[sid]?.atPrompt(), top: c.top, height: c.height, count: curPicks.length, screenH });
     });
   }
 
