@@ -2,7 +2,7 @@ _rume_dir=$ZDOTDIR
 ZDOTDIR=$HOME
 HISTFILE=$HOME/.zsh_history
 [[ -f $HOME/.zshrc ]] && source $HOME/.zshrc
-source $_rume_dir/rume.sh
+source "$_rume_dir/rume.sh"
 
 _rume_precmd() {
   local s=$?

@@ -32,7 +32,7 @@ fn installed_apps() -> Vec<String> {
 
 pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, needs: intent::Needs) -> intent::Here {
     let dir = PathBuf::from(or_home(folder.into()));
-    let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, ..Default::default() };
+    let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
     if needs.git {
         let git = git_in(&dir);
         h.git = super::git().is_some();
@@ -104,4 +104,14 @@ pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: S
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_action_bar_knows_which_os_it_builds_commands_for() {
+        assert_eq!(here_in("", vec![], vec![], intent::Needs::default()).win, os::WINDOWS);
+    }
 }

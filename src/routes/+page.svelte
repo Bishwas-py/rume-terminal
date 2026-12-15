@@ -117,8 +117,9 @@
   const NAV_MIN = 760, ASIDE_MIN = 1100;
   let vw = $state(window.innerWidth);
   let peek = $state<'nav' | 'aside' | null>(null);
-  const navOn = $derived(vw >= NAV_MIN ? showNav : peek === 'nav');
-  const asideOn = $derived(vw >= ASIDE_MIN ? showAside : peek === 'aside');
+  const folds = (min: number) => os.pc && vw < min;
+  const navOn = $derived(folds(NAV_MIN) ? peek === 'nav' : showNav);
+  const asideOn = $derived(folds(ASIDE_MIN) ? peek === 'aside' : showAside);
   $effect(() => {
     const onResize = () => { vw = window.innerWidth; if (vw >= ASIDE_MIN) peek = null; };
     window.addEventListener('resize', onResize);
@@ -142,6 +143,12 @@
   }
 
   let assetsH = $state(+localStorage.getItem('rume-assets-h')! || 0);
+  function readLayout() {
+    showNav = localStorage.getItem('rume-nav') !== '0';
+    showAside = localStorage.getItem('rume-aside') !== '0';
+    widths = { nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside };
+    assetsH = +localStorage.getItem('rume-assets-h')! || 0;
+  }
   function resizeAssets(e: PointerEvent) {
     const box = (e.currentTarget as HTMLElement).nextElementSibling as HTMLElement;
     const start = e.clientY, from = box.offsetHeight, max = box.parentElement!.clientHeight - 120;
@@ -341,7 +348,7 @@
   const nameOf = base;
   const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
   function toggle(which: 'nav' | 'aside', peekable = true) {
-    if (peekable && vw < (which === 'nav' ? NAV_MIN : ASIDE_MIN)) {
+    if (peekable && folds(which === 'nav' ? NAV_MIN : ASIDE_MIN)) {
       peek = peek === which ? null : which;
       setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
       return;
@@ -673,6 +680,9 @@
 
   async function dropFromOutside(dt: DataTransfer, folder: string) {
     const files = [...dt.files];
+    // WebView2 keeps a dropped file's real path from the page; handing it the files lets Rume read them
+    const webview = (window as { chrome?: { webview?: { postMessageWithAdditionalObjects?: (m: string, o: File[]) => void } } }).chrome?.webview;
+    if (files.length) webview?.postMessageWithAdditionalObjects?.('rume-drop', files);
     const uris = dt.getData('text/uri-list');
     const text = dt.getData('text/plain');
     let paths = files.length || dt.types.includes('Files') ? await invoke<string[]>('dropped_paths').catch(() => []) : [];
@@ -1352,7 +1362,7 @@
       clearInterval(spinner);
       indexing = null;
       const page = await invoke<string | null>('kept_page').catch(() => null);
-      if (page) unpack(page, localStorage);
+      if (page) { unpack(page, localStorage); readLayout(); }
       if (!(await restoreTabs()) && list[0]) select(list[0].path);
       setTimeout(readNames, 1500);
       restored = true;
@@ -1509,7 +1519,7 @@
               style:transform={tabShift(i) ? `translateX(${tabShift(i)}px)` : undefined}
               onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}
               onmousedown={(e) => e.button === 1 && e.preventDefault()} onauxclick={(e) => e.button === 1 && closeTab(t)}>
-              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? keyOf(`tab_${i + 1}`) + '  ' : ''}${nameOf(folderOf(t))}` : i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
+              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? keyOf(`tab_${i + 1}`) + '  ' : ''}${nameOf(folderOf(t))}` : i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? os.shell}</span></button>
               <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title={keyOf('close_tab')}>×</button>
             </span>
           {/each}

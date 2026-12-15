@@ -134,7 +134,7 @@ fn same_dir_on(win: bool, a: &str, b: &str) -> bool {
     crate::os::slash_on(win, a) == crate::os::slash_on(win, b)
 }
 
-fn running(cmd: &str) -> Option<&'static Harness> {
+pub(crate) fn running(cmd: &str) -> Option<&'static Harness> {
     named(core::prog(cmd)).or_else(|| ALL.iter().find(|h| h.npm.is_some_and(|p| cmd.contains(&format!("/{p}/")))))
 }
 
@@ -153,6 +153,9 @@ pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
 
 pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
     let front = procs.iter().find(|p| p.pid == shell)?.tpgid;
+    if front == 0 {
+        return procs.iter().filter(|p| p.ppid == shell && !core::SHELLS.contains(&core::prog(&p.cmd))).min_by_key(|p| p.secs);
+    }
     procs.iter().find(|p| p.pid == front && front != shell)
 }
 
@@ -199,9 +202,9 @@ impl Harness {
             let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let mut q = conn.prepare(
                 "select id, cwd, coalesce(nullif(name, ''), nullif(title, '')), first_user_message, coalesce(updated_at_ms, updated_at * 1000), rollout_path \
-                 from threads where archived = 0 order by updated_at desc limit 1000",
+                 from threads where archived = 0 order by updated_at desc limit ?1",
             )?;
-            let rows = q.query_map([], |r| {
+            let rows = q.query_map([if folder.is_some() { -1 } else { 1000 }], |r| {
                 let first: String = r.get(3)?;
                 let kept = Kept { harness: self.bin.into(), folder: os::slash(&r.get::<_, String>(1)?), title: r.get(2)?, first: (!first.is_empty()).then_some(first), at: r.get::<_, i64>(4)? as u64 };
                 Ok((r.get::<_, String>(0)?, kept, PathBuf::from(r.get::<_, String>(5)?)))
@@ -411,6 +414,14 @@ mod tests {
     }
 
     #[test]
+    fn without_terminal_groups_the_newest_program_under_the_shell_is_in_front() {
+        let p = |pid: u32, ppid: u32, secs: u64, cmd: &str| Proc { pid, ppid, tpgid: 0, secs, cmd: cmd.into() };
+        let procs = [p(40, 1, 99, "bash --rcfile x"), p(41, 40, 50, "npm run dev"), p(42, 40, 3, "bash -c x"), p(43, 41, 2, "node vite")];
+        assert_eq!(foreground(&procs, 40).map(|f| f.pid), Some(41));
+        assert_eq!(foreground(&[p(40, 1, 99, "bash --rcfile x")], 40), None);
+    }
+
+    #[test]
     fn a_running_agent_says_which_session_it_is_from_its_live_file() {
         let home = tempfile::tempdir().unwrap();
         let claude = named("claude").unwrap();
@@ -487,5 +498,21 @@ mod tests {
         let kept: Vec<String> = codex.kept(home.path(), &mut HashMap::new()).into_iter().map(|(id, _)| id).collect();
         assert_eq!(kept, ["mine"]);
         assert_eq!(codex.live_thread(home.path(), "/p/alpha", 0).map(|t| t.0).as_deref(), Some("mine"));
+    }
+
+    #[test]
+    fn a_folder_keeps_its_codex_chats_behind_a_thousand_newer_ones_elsewhere() {
+        let home = tempfile::tempdir().unwrap();
+        let codex = named("codex").unwrap();
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let mut db = rusqlite::Connection::open(home.path().join(".codex/state_5.sqlite")).unwrap();
+        db.execute_batch("create table threads (id text, cwd text, name text, title text, first_user_message text, updated_at_ms integer, updated_at integer, rollout_path text, archived integer);
+             insert into threads values ('old', '/p/alpha', '', '', 'fix it', 1000, 1, '/r/old', 0);").unwrap();
+        let tx = db.transaction().unwrap();
+        for i in 0..1001 {
+            tx.execute("insert into threads values (?1, '/p/beta', '', '', 'x', 9000, ?2, '/r/b', 0)", rusqlite::params![format!("b{i}"), 10 + i]).unwrap();
+        }
+        tx.commit().unwrap();
+        assert_eq!(codex.in_folder(home.path(), "/p/alpha", 5).into_iter().map(|s| s.id).collect::<Vec<_>>(), ["old"]);
     }
 }

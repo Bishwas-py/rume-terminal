@@ -1040,7 +1040,7 @@ pub fn prog(cmd: &str) -> &str {
     if first == "node" { it.next().and_then(|s| s.rsplit('/').next()).unwrap_or(first) } else { first }
 }
 
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
+pub(crate) const SHELLS: &[&str] =&["sh", "bash", "zsh", "dash", "fish"];
 const INTERPRETERS: &[&str] = &["python", "node", "bun", "deno", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "fish"];
 
 pub fn run_name(cmd: &str) -> String {
@@ -1137,13 +1137,12 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
     let mut out = Vec::new();
     for (shell, tab) in shells {
         for top in kids.get(shell).into_iter().flatten() {
-            let name = prog(&top.cmd);
-            if !crate::harness::is_agent(name) {
-                if !SHELLS.contains(&name) {
+            let Some(name) = crate::harness::running(&top.cmd).map(|h| h.bin) else {
+                if !SHELLS.contains(&prog(&top.cmd)) {
                     out.push(task(top, None, tab, ""));
                 }
                 continue;
-            }
+            };
             let mut stack: Vec<&Proc> = kids.get(&top.pid).into_iter().flatten().copied().collect();
             while let Some(p) = stack.pop() {
                 match stdout.get(&p.pid) {
@@ -1285,7 +1284,7 @@ pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -
     if let Some(l) = log_tail.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
         return l.chars().take(160).collect();
     }
-    lsof.lines().filter_map(|l| l.strip_prefix('n')).filter(|p| p.starts_with('/') && !p.starts_with("/dev") && is_dir(p)).last()
+    lsof.lines().filter_map(|l| l.strip_prefix('n')).filter(|p| (p.starts_with('/') || p.get(1..3) == Some(":/")) && !p.starts_with("/dev") && is_dir(p)).last()
         .map(|p| format!("in {}", if p == home { "~".into() } else { p.strip_prefix(&format!("{home}/")).map_or(p.to_string(), |r| format!("~/{r}")) }))
         .unwrap_or_default()
 }
@@ -1302,6 +1301,7 @@ mod tests {
         assert_eq!(live_line("", "p12\nn/u\nn/dev/null\nn/u/Library/Caches/x.db\nn/u/Library/Caches", "/u", dir), "in ~/Library/Caches");
         assert_eq!(live_line("", "p12\nn/dev/null", "/u", dir), "");
         assert_eq!(live_line("", "n/u2", "/u", |_| true), "in /u2");
+        assert_eq!(live_line("", "nC:/Users/me/proj", "C:/Users/me", |_| true), "in ~/proj");
         assert_eq!(live_line(&"y".repeat(500), "", "/u", dir).chars().count(), 160);
     }
 
@@ -1831,6 +1831,19 @@ not json at all
             Task { pid: 5, cmd: "npm run dev".into(), name: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
             Task { pid: 11, cmd: "python3 serve.py".into(), name: "serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
         ]);
+    }
+
+    #[test]
+    fn an_agent_installed_with_npm_is_an_agent_not_a_task() {
+        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, tpgid: 0, secs: 60, cmd: cmd.into() };
+        let procs = vec![
+            p(1, 0, "bash --rcfile x"),
+            p(2, 1, "C:/nodejs/node C:/Users/me/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/cli.js"),
+            p(3, 2, "npm run dev"),
+        ];
+        let files = HashMap::from([(3, "C:/t/a.output".to_string())]);
+        let t = find_tasks(&procs, &[(1, "tab1".to_string())], &files, &HashMap::new());
+        assert_eq!(t.iter().map(|t| (t.pid, t.by.as_str())).collect::<Vec<_>>(), vec![(3, "claude")]);
     }
 
     #[test]

@@ -541,7 +541,10 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
     // Linux: Rume draws its own title bar and window buttons (as on Windows) instead of the desktop's frame plus a menu bar.
     #[cfg(target_os = "linux")]
     let w = w.decorations(false);
-    w.build().map(|_| ())
+    let _w = w.build()?;
+    #[cfg(windows)]
+    hear_drops(&_w);
+    Ok(())
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
@@ -565,6 +568,41 @@ pub fn look_up(window: &tauri::WebviewWindow, word: String, x: f64, y: f64, font
     }
     Ok(())
 }
+
+/// Paths of files dropped from Explorer. The page hands WebView2 the dropped File objects, which carry their real paths.
+#[cfg(windows)]
+pub static DROPPED: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+pub fn hear_drops(w: &tauri::WebviewWindow) {
+    let _ = w.with_webview(|wv| unsafe {
+        use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, WebMessageReceivedEventHandler};
+        use windows_core::{Interface, PWSTR};
+        let Ok(core) = wv.controller().CoreWebView2() else { return };
+        let handler = WebMessageReceivedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut msg = PWSTR::null();
+            if args.TryGetWebMessageAsString(&mut msg).is_err() || take_pwstr(msg) != DROP_MESSAGE {
+                return Ok(());
+            }
+            let list = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?.AdditionalObjects()?;
+            let mut n = 0;
+            list.Count(&mut n)?;
+            let paths = (0..n).filter_map(|i| {
+                let file = list.GetValueAtIndex(i).ok()?.cast::<ICoreWebView2File>().ok()?;
+                let mut p = PWSTR::null();
+                file.Path(&mut p).ok()?;
+                Some(slash(&take_pwstr(p)))
+            }).collect();
+            *DROPPED.lock().unwrap() = Some(paths);
+            Ok(())
+        }));
+        let _ = core.add_WebMessageReceived(&handler, &mut 0);
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const DROP_MESSAGE: &str = "rume-drop";
 
 // Keys: one table drives the Mac menu, the Windows key handler and every shortcut label in the UI.
 

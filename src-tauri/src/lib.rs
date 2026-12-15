@@ -575,6 +575,7 @@ fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, Str
     Ok(path.slash())
 }
 
+#[cfg(not(windows))]
 #[tauri::command]
 fn dropped_paths() -> Vec<String> {
     #[cfg(target_os = "macos")]
@@ -592,6 +593,22 @@ fn dropped_paths() -> Vec<String> {
     }
     #[cfg(not(target_os = "macos"))]
     Vec::new()
+}
+
+// The page posts the dropped files just before asking, and the message may land a moment after the ask.
+// Off the main thread: WebView2 hands over the message there.
+#[cfg(windows)]
+#[tauri::command]
+async fn dropped_paths() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        for _ in 0..40 {
+            if let Some(paths) = os::DROPPED.lock().unwrap().take() {
+                return paths;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Vec::new()
+    }).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -813,7 +830,15 @@ async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
         let home = home().slash();
         live.into_iter().map(|(mut v, pid)| {
             let tail = std::fs::read(&v.log).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(4096)..]).into_owned()).unwrap_or_default();
-            let lsof = if tail.trim().is_empty() { stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"]) } else { String::new() };
+            let lsof = if !tail.trim().is_empty() {
+                String::new()
+            } else if os::WINDOWS {
+                // no lsof: the folder the run works in, written the way lsof lists it
+                let tree: Vec<u32> = std::iter::once(pid).chain(procs().iter().filter(|p| p.ppid == pid).map(|p| p.pid)).collect();
+                os::cwd_of(&tree).values().map(|c| format!("n{c}\n")).collect()
+            } else {
+                stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"])
+            };
             v.doing = live_line(&tail, &lsof, &home, |p| std::path::Path::new(p).is_dir());
             v
         }).collect::<Vec<_>>()
@@ -1378,15 +1403,18 @@ fn platform() -> Platform {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
-        // a second launch shows the open window: two copies would each save their own folder list over the other's
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        }))
+    let builder = tauri::Builder::default();
+    // a second launch shows the open window: two copies would each save their own folder list over the other's.
+    // The Mac already brings the running app forward, and a preview opened with `open -n` must still start.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1397,6 +1425,15 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 if let Some(parent) = dir.parent() {
                     move_old_data(&parent.join("net.webmatrices.burrow"), &dir);
+                }
+            }
+            // the Mac reaches other disks through /Volumes; Windows names each drive, so each one is allowed
+            if os::WINDOWS {
+                for d in b'A'..=b'Z' {
+                    let root = format!("{}:/", d as char);
+                    if std::path::Path::new(&root).is_dir() {
+                        let _ = app.asset_protocol_scope().allow_directory(&root, true);
+                    }
                 }
             }
             os::main_window(app)?;
