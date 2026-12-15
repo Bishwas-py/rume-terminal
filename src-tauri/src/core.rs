@@ -1084,7 +1084,8 @@ pub fn ai_name(reply: &str) -> Option<String> {
     let line = reply.trim().lines().next()?.trim();
     let line = line.split_once(':').map_or(line, |(_, rest)| rest);
     let name = line.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    (!name.is_empty() && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
+    let generic = ["program", "process", "command", "terminal", "shell", "unknown"].contains(&name.as_str());
+    (!name.is_empty() && !generic && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
 }
 
 pub fn masked(cmd: &str) -> String {
@@ -1784,6 +1785,8 @@ not json at all
         assert_eq!(ai_name("Name: db migration").as_deref(), Some("db migration"));
         assert_eq!(ai_name("This process appears to be a long running web server for the app"), None);
         assert_eq!(ai_name(""), None);
+        assert_eq!(ai_name("Program"), None);
+        assert_eq!(ai_name("process."), None);
     }
 
     #[test]

@@ -34,12 +34,21 @@ pub fn no_git(win: bool) -> String {
 
 // Paths: Rume keeps every path with forward slashes, so one set of string rules serves both systems.
 
+pub fn cursor_report(row: u16) -> String {
+    format!("\x1b[{};1R", row + 1)
+}
+
 pub fn slash_on(win: bool, s: &str) -> String {
     if !win {
         return s.to_string();
     }
     let s = s.replace('\\', "/");
-    let s = s.strip_prefix("//?/").unwrap_or(&s);
+    let s = if s.len() > 3 && s.ends_with('/') { s.trim_end_matches('/').to_string() } else { s };
+    let s = match s.strip_prefix("//?/") {
+        Some(v) => v.strip_prefix("UNC/").map_or(v.to_string(), |unc| format!("//{unc}")),
+        None => s,
+    };
+    let s = s.as_str();
     let b = s.as_bytes();
     let drive = |c: u8, rest: &str| format!("{}:{rest}", (c as char).to_ascii_uppercase());
     if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
@@ -354,8 +363,21 @@ pub fn own_cmd(parts: &[String]) -> String {
         if let Some(stem) = first.strip_suffix(".exe").or_else(|| first.strip_suffix(".EXE")) {
             *first = stem.to_string();
         }
+        if first.contains(char::is_whitespace) {
+            *first = base(first).to_string();
+        }
     }
     parts.join(" ")
+}
+
+// Git Bash starts a program through a process that exits, so Windows loses the program's parent; its own ps keeps it.
+pub fn msys_parents(ps: &str) -> HashMap<u32, u32> {
+    let rows: Vec<(u32, u32, u32)> = ps.lines().filter_map(|l| {
+        let mut it = l.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == ' ').split_whitespace();
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, { it.next()?; it.next()?.parse().ok()? }))
+    }).collect();
+    let win: HashMap<u32, u32> = rows.iter().map(|&(pid, _, w)| (pid, w)).collect();
+    rows.iter().filter_map(|&(_, ppid, w)| Some((w, *win.get(&ppid)?))).collect()
 }
 
 pub fn procs() -> Vec<Proc> {
@@ -371,10 +393,16 @@ pub fn procs() -> Vec<Proc> {
     let mut guard = SYS.lock().unwrap();
     let Some(sys) = guard.as_mut() else { return Vec::new() };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet));
+    // ponytail: runs Git's ps on every refresh; read it only when a tab runs something if that costs too much
+    static PS: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        Path::new(&shell()).ancestors().map(|a| a.join("usr/bin/ps.exe")).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+    });
+    let fixed = PS.as_deref().map_or_else(HashMap::new, |ps| msys_parents(&crate::stdout(&[ps, "-W"])));
     sys.processes().values().filter_map(|p| {
         let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };
-        Some(Proc { pid: p.pid().as_u32(), ppid: p.parent()?.as_u32(), tpgid: 0, secs: p.run_time(), cmd: own_cmd(&args) })
+        let pid = p.pid().as_u32();
+        Some(Proc { pid, ppid: fixed.get(&pid).copied().or(p.parent().map(|x| x.as_u32()))?, tpgid: 0, secs: p.run_time(), cmd: own_cmd(&args) })
     }).collect()
 }
 
@@ -472,8 +500,29 @@ pub const GIT_HELP: (&str, &str) = if WINDOWS {
     ("Apple's free developer tools add it", "Install developer tools")
 };
 
+// Mica only tints with the wallpaper, and Acrylic turns solid grey where Windows saves on effects.
+// Blur with a clear tint shows the windows behind, like the Mac; Rume's own colours sit on top.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn backdrop(see_through: u8) -> tauri::window::Effect {
+    if see_through > 0 { tauri::window::Effect::Blur } else { tauri::window::Effect::Mica }
+}
+
+#[cfg(windows)]
+fn backdrop_effects(see_through: u8) -> tauri::utils::config::WindowEffectsConfig {
+    use tauri::window::{Color, EffectState, EffectsBuilder};
+    EffectsBuilder::new().effect(backdrop(see_through)).state(EffectState::Active).color(Color(0, 0, 0, 0)).build()
+}
+
+#[cfg(windows)]
+pub fn set_backdrop(app: &tauri::AppHandle, see_through: u8) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_effects(backdrop_effects(see_through));
+    }
+}
+
 pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     use tauri::window::{Effect, EffectState, EffectsBuilder};
     let w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
         .title("Rume")
@@ -487,7 +536,8 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
     let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
         .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
     #[cfg(windows)]
-    let w = w.decorations(false).browser_accelerator_keys(false).effects(EffectsBuilder::new().effect(Effect::Mica).state(EffectState::Active).build());
+    let w = w.decorations(false).browser_accelerator_keys(false)
+        .effects(backdrop_effects(crate::read_saved(app.handle()).settings.see_through));
     // Linux: Rume draws its own title bar and window buttons (as on Windows) instead of the desktop's frame plus a menu bar.
     #[cfg(target_os = "linux")]
     let w = w.decorations(false);
@@ -571,9 +621,21 @@ pub fn accel_on(win: bool, accel: &str) -> String {
     format!("{}+{key}", mods.join("+"))
 }
 
-pub fn keys() -> Vec<(String, String, String)> {
+// Shortcuts that keep plain Ctrl plus their letter on a PC, giving up that key in the shell.
+const WIN_PLAIN: &[&str] = &["search", "new_tab", "close_tab", "copy", "paste"];
+
+pub fn keys_on(win: bool) -> Vec<(String, String, String)> {
     let tabs = (1..=9).map(|n| (format!("tab_{n}"), format!("Tab {n}"), format!("CmdOrCtrl+{n}")));
-    KEYS.iter().map(|(i, l, a)| (i.to_string(), l.to_string(), a.to_string())).chain(tabs).map(|(i, l, a)| (i, l, accel_on(PC, &a))).collect()
+    KEYS.iter().map(|(i, l, a)| (i.to_string(), l.to_string(), a.to_string())).chain(tabs)
+        .map(|(i, l, a)| {
+            let a = if win && WIN_PLAIN.contains(&i.as_str()) { a.replace("CmdOrCtrl", "Ctrl") } else { accel_on(win, &a) };
+            (i, l, a)
+        })
+        .collect()
+}
+
+pub fn keys() -> Vec<(String, String, String)> {
+    keys_on(PC)
 }
 
 #[cfg(test)]
@@ -584,9 +646,14 @@ mod tests {
     fn windows_paths_become_forward_slashed_with_a_capital_drive() {
         assert_eq!(slash_on(true, r"c:\Users\me\proj"), "C:/Users/me/proj");
         assert_eq!(slash_on(true, r"\\?\C:\Users\me"), "C:/Users/me");
+        assert_eq!(slash_on(true, r"\\?\c:\Users\me"), "C:/Users/me");
+        assert_eq!(slash_on(true, r"\\?\UNC\server\share\dir"), "//server/share/dir");
+        assert_eq!(slash_on(true, r"\\server\share"), "//server/share");
         assert_eq!(slash_on(true, "/c/Users/me/a.png"), "C:/Users/me/a.png");
         assert_eq!(slash_on(true, "/d"), "D:/");
         assert_eq!(slash_on(true, "/tmp/x"), "/tmp/x");
+        assert_eq!(slash_on(true, r"C:\Users\me\proj\"), "C:/Users/me/proj");
+        assert_eq!(slash_on(true, r"C:\"), "C:/");
         assert_eq!(slash_on(false, r"a\b"), r"a\b");
     }
 
@@ -632,6 +699,14 @@ mod tests {
     }
 
     #[test]
+    fn a_program_installed_under_a_folder_with_spaces_is_named_for_itself() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let cmd = own_cmd(&s(&["/Apps Folder/Tools/bin/bash.exe", "--rcfile", "x"]));
+        assert_eq!(crate::core::prog(&cmd), "bash");
+        assert_eq!(crate::core::prog(&own_cmd(&s(&["/Apps Folder/node/node", "/home/me/cli.js"]))), "cli.js");
+    }
+
+    #[test]
     fn windows_shortcuts_leave_ctrl_letters_to_the_shell() {
         assert_eq!(accel_on(true, "CmdOrCtrl+K"), "Ctrl+Shift+K");
         assert_eq!(accel_on(true, "CmdOrCtrl+Shift+O"), "Ctrl+Shift+Alt+O");
@@ -641,9 +716,53 @@ mod tests {
         assert_eq!(accel_on(true, "CmdOrCtrl+Up"), "Ctrl+Up");
         assert_eq!(accel_on(true, "CmdOrCtrl+1"), "Ctrl+1");
         assert_eq!(accel_on(false, "CmdOrCtrl+K"), "CmdOrCtrl+K");
-        let all: Vec<String> = KEYS.iter().map(|k| accel_on(true, k.2)).collect();
+        let all: Vec<String> = keys_on(true).into_iter().map(|k| k.2).collect();
         let unique: std::collections::HashSet<&String> = all.iter().collect();
         assert_eq!(unique.len(), all.len(), "two shortcuts collide on Windows");
+    }
+
+    #[test]
+    fn palette_and_tabs_keep_plain_ctrl_on_windows() {
+        let accel = |win: bool, id: &str| keys_on(win).into_iter().find(|k| k.0 == id).unwrap().2;
+        assert_eq!(accel(true, "search"), "Ctrl+K");
+        assert_eq!(accel(true, "new_tab"), "Ctrl+T");
+        assert_eq!(accel(true, "close_tab"), "Ctrl+W");
+        assert_eq!(accel(true, "find"), "Ctrl+Shift+F");
+        assert_eq!(accel(false, "search"), "CmdOrCtrl+K");
+    }
+
+    #[test]
+    fn git_bash_tells_the_windows_parent_of_a_program_started_from_its_shell() {
+        let ps = "      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND
+  4204748       0       0      10444  ?              0 07:04:03 C:\\Program Files\\Git\\bin\\bash.exe
+     1243       1    1243      10464  cons5     197608 07:04:03 /usr/bin/bash
+     1259    1243    1259       1544  cons5     197608 07:04:06 /c/Program Files/nodejs/node
+I    1260    1259    1259       2000  cons5     197608 07:04:06 /usr/bin/sh";
+        let p = msys_parents(ps);
+        assert_eq!(p.get(&1544), Some(&10464));
+        assert_eq!(p.get(&2000), Some(&1544));
+        assert_eq!(p.get(&10464), None);
+    }
+
+    #[test]
+    fn a_shell_started_below_a_replayed_screen_is_told_the_row_it_starts_on() {
+        assert_eq!(cursor_report(0), "\x1b[1;1R");
+        assert_eq!(cursor_report(12), "\x1b[13;1R");
+    }
+
+    #[test]
+    fn copy_and_paste_keep_plain_ctrl_on_windows() {
+        let accel = |win: bool, id: &str| keys_on(win).into_iter().find(|k| k.0 == id).unwrap().2;
+        assert_eq!(accel(true, "copy"), "Ctrl+C");
+        assert_eq!(accel(true, "paste"), "Ctrl+V");
+        assert_eq!(accel(false, "copy"), "CmdOrCtrl+C");
+    }
+
+    #[test]
+    fn a_see_through_windows_window_blurs_what_is_behind_it() {
+        use tauri::window::Effect;
+        assert!(matches!(backdrop(15), Effect::Blur));
+        assert!(matches!(backdrop(0), Effect::Mica));
     }
 
     #[test]

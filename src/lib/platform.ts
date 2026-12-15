@@ -23,14 +23,18 @@ type Press = Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'm
 
 export function keyFor(keys: Record<string, string>, e: Press): string | undefined {
   if (!e.ctrlKey || e.metaKey) return;
-  return Object.entries(keys).find(([, accel]) => {
+  return Object.entries(keys).find(([id, accel]) => {
     const parts = split(accel);
     const key = parts.pop() ?? '';
-    return e.code === codeOf(key) && e.shiftKey === parts.includes('Shift') && e.altKey === parts.includes('Alt');
+    const shift = e.shiftKey === parts.includes('Shift') || (e.shiftKey && (id === 'copy' || id === 'paste'));
+    return e.code === codeOf(key) && shift && e.altKey === parts.includes('Alt');
   })?.[0];
 }
 
-export const slash = (p: string) => p.replace(/\\/g, '/').replace(/^([a-z]):/, (_, d: string) => `${d.toUpperCase()}:`);
+export const rightClick = (pc: boolean, selected: boolean) => (pc ? (selected ? 'copy' : 'paste') : undefined);
+
+export const slash = (p: string) =>
+  p.replace(/\\/g, '/').replace(/^\/\/\?\/(UNC\/)?/, (_, unc) => (unc ? '//' : '')).replace(/^([a-z]):/, (_, d: string) => `${d.toUpperCase()}:`);
 export const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 export const isAbs = (p: string) => /^([\\/]|[A-Za-z]:[\\/])/.test(p);
 export const within = (p: string, folder: string) => p.startsWith(folder.replace(/\/$/, '') + '/');

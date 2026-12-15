@@ -22,7 +22,7 @@ pub(crate) fn answers(bin: &Path, args: &[&str], prompt: &str, limit: Duration) 
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
         .spawn() else { return false };
     if let Some(mut i) = child.stdin.take() {
-        let _ = i.write_all(prompt.as_bytes());
+        let _ = i.write_all(format!("{}{prompt}", harness::ASKED_BY_RUME).as_bytes());
     }
     let start = Instant::now();
     loop {
@@ -63,7 +63,7 @@ fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| short_error(h, &e.to_string()))?;
-    child.stdin.take().ok_or("no stdin")?.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("no stdin")?.write_all(format!("{}{prompt}", harness::ASKED_BY_RUME).as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| short_error(h, &e.to_string()))?;
     if !out.status.success() {
         return Err(short_error(h, &String::from_utf8_lossy(&out.stderr)));

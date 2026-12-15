@@ -12,13 +12,15 @@
   import TaskLog from '$lib/TaskLog.svelte';
   import Reader from '$lib/Reader.svelte';
   import Term, { type TermApi, type Pick, screenKey } from '$lib/Term.svelte';
+  import { snapshot, unpack } from '$lib/restore';
   import Search, { type Item, type Did, type Thinking, type Later } from '$lib/Search.svelte';
   import SettingsBox, { type Settings } from '$lib/Settings.svelte';
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
-  import { base, caps, isKeyLabel, keyFor, keyOf, os, tilde, within } from '$lib/os.svelte';
-  import { copyText } from '$lib/copy.svelte';
+  import { base, caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, within } from '$lib/os.svelte';
+  import { copyText, pasteText } from '$lib/copy.svelte';
+  import { rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
   import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
@@ -101,6 +103,7 @@
   }
   let themes = $state({ dir: '', list: [] as string[], current: 'system' });
   let themeOpen = $state(false);
+  let maximized = $state(false);
   let settings = $state<Settings>({ see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: {}, font: '', suggest_on_open: true, prompt_row: true, combined_tabs: false, ai: true, bg: '' });
   const agent = $derived(settings.ai === false ? null : found);
   let settingsOpen = $state(false);
@@ -657,7 +660,7 @@
 
   async function addFolder() {
     const path = await pick({ directory: true, defaultPath: roots.find((r) => r.name !== '~')?.path });
-    if (typeof path === 'string') openFolder(path);
+    if (typeof path === 'string') openFolder(slash(path));
   }
 
   function pasteInto(folder: string, text: string | string[]) {
@@ -1141,15 +1144,19 @@
 
   let quitWarn = $state<string | null>(null);
   let quitTimer: ReturnType<typeof setTimeout>;
+  const bye = () => {
+    dispatchEvent(new Event('pagehide'));
+    return invoke('quit_now', { page: snapshot(localStorage) });
+  };
   async function quit() {
-    if (quitWarn) return invoke('quit_now');
+    if (quitWarn) return bye();
     const runs = await invoke<{ cmd: string; folder: string }[]>('running_commands').catch(() => []);
     const busy = [
       ...Object.entries(sess).filter(([, s]) => !s.done && s.last).map(([id, s]) => `${s.last.split(/\s+/)[0]} in ${nameOf(folderOf(id))}`),
       ...runs.map((r) => `${r.cmd} in ${nameOf(r.folder)}`),
       ...thinking.map((t) => `"${t.request}" in ${nameOf(t.folder)}`),
     ];
-    if (!busy.length) return invoke('quit_now');
+    if (!busy.length) return bye();
     quitWarn = busy.length > 1 ? `${busy[0]} and ${busy.length - 1} more are still running` : `${busy[0]} is still running`;
     clearTimeout(quitTimer);
     quitTimer = setTimeout(() => (quitWarn = null), 3000);
@@ -1186,8 +1193,8 @@
     settings: () => (settingsOpen = !settingsOpen),
     reveal: () => current && revealItemInDir(current),
     hide_folder: () => hideFolder(),
-    copy: () => navigator.clipboard.writeText(terms[sid]?.selection() ?? ''),
-    paste: async () => terms[sid]?.paste(await navigator.clipboard.readText()),
+    copy: () => copyText(terms[sid]?.selection() ?? ''),
+    paste: async () => terms[sid]?.paste(await pasteText()),
   };
 
   function menuAction(id: string) {
@@ -1257,8 +1264,15 @@
     addEventListener('mousemove', track);
     addEventListener('mouseover', over);
     addEventListener('mousedown', hide);
+    addEventListener('blur', hide);
+    document.documentElement.addEventListener('mouseleave', hide);
     const noWebMenu = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest?.('input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]')) e.preventDefault();
+      const t = e.target as HTMLElement;
+      if (!t.closest?.('input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]')) e.preventDefault();
+      const act = t.closest?.('.xterm') && rightClick(os.pc, !!terms[sid]?.selection());
+      if (!act) return;
+      menuAction(act);
+      if (act === 'copy') terms[sid]?.unselect();
     };
     addEventListener('contextmenu', noWebMenu);
     const shortcut = (e: KeyboardEvent) => {
@@ -1281,6 +1295,12 @@
       paint();
       followScreen();
       offs.push(await getCurrentWindow().onMoved(followScreen), await getCurrentWindow().onScaleChanged(followScreen));
+      if (os.controls) {
+        const w = getCurrentWindow();
+        const sync = async () => { maximized = await w.isMaximized().catch(() => false); };
+        await sync();
+        offs.push(await w.onResized(sync));
+      }
       folders = data.folders;
       followed = data.moved;
       log = data.log;
@@ -1331,6 +1351,8 @@
       }
       clearInterval(spinner);
       indexing = null;
+      const page = await invoke<string | null>('kept_page').catch(() => null);
+      if (page) unpack(page, localStorage);
       if (!(await restoreTabs()) && list[0]) select(list[0].path);
       setTimeout(readNames, 1500);
       restored = true;
@@ -1369,7 +1391,7 @@
       if (Math.floor(now / 1000) % 2 === 0) pollTasks();
       else readNames();
     }, 1000);
-    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
+    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('blur', hide); document.documentElement.removeEventListener('mouseleave', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
   });
 </script>
 
@@ -1380,11 +1402,11 @@
 {/if}
 
 <div class="app">
-  <header data-tauri-drag-region class:selfdrawn={os.controls}>
+  <header data-tauri-drag-region={os.controls ? 'deep' : ''} class:selfdrawn={os.controls}>
     <div class="seg panels">
       <button class:on={navOn} aria-pressed={navOn} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
     </div>
-    <div class="title" data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region={os.controls ? 'deep' : ''}>
       {#if cur}{#if cur.icon}<img class="ticon" src={src(cur.icon)} alt="" />{:else if !cur.root}<span class="ticon dim">{@html svg(cur.category)}</span>{/if}{cur.name} <span class="dim">{[cur.harness, sizes[sid]?.join('×')].filter(Boolean).join('  ')}</span>{/if}
     </div>
     <button class="searchbar" onclick={() => openSearch()}>
@@ -1397,7 +1419,9 @@
     {#if os.controls}
       <div class="wins">
         <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor"/></svg></button>
-        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label={maximized ? 'Restore' : 'Maximize'}><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          {#if maximized}<path d="M2.5 2.5v-2h7v7h-2" fill="none" stroke="currentColor"/><rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor"/>{:else}<rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/>{/if}
+        </svg></button>
         <button class="shut" onclick={quit} aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor"/></svg></button>
       </div>
     {/if}

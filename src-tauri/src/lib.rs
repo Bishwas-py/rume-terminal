@@ -279,7 +279,15 @@ fn saved_path(app: &AppHandle) -> PathBuf {
 }
 
 fn read_saved(app: &AppHandle) -> Saved {
-    std::fs::read_to_string(saved_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    parse_saved_on(os::WINDOWS, &std::fs::read_to_string(saved_path(app)).unwrap_or_default())
+}
+
+fn parse_saved_on(win: bool, json: &str) -> Saved {
+    let mut s: Saved = serde_json::from_str(json).unwrap_or_default();
+    for p in s.folders.iter_mut().chain(s.roots.iter_mut()).chain(s.hidden.iter_mut()) {
+        *p = os::slash_on(win, p);
+    }
+    s
 }
 
 fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
@@ -400,10 +408,11 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
     Loaded { folders, log: saved.log, harness: harness(), indexed: saved.indexed, settings: saved.settings, moved }
 }
 
-fn folder_key(st: &App, folder: &str) -> u64 {
+fn folder_key(st: &App, home: &Path, folder: &str) -> u64 {
     let p = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).map(|p| p.at).max().unwrap_or(0);
     let e = st.events.lock().unwrap().iter().filter(|e| e.folder == folder && e.cmd.is_some()).map(|e| e.at).max().unwrap_or(0);
-    p.max(e)
+    let chat = harness::saved_in(home, folder, 1).first().map_or(0, |s| s.at);
+    p.max(e).max(chat)
 }
 
 // ponytail: one haiku call per folder whose work changed since its last statement, oldest work never re-sent.
@@ -412,7 +421,7 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
     let mut cache = read_said(&app);
     for folder in folders {
         let st = app.state::<App>();
-        let key = folder_key(&st, &folder);
+        let key = folder_key(&st, &home(), &folder);
         if cache.get(&folder).is_some_and(|s| s.key == key && key != 0) {
             continue;
         }
@@ -442,7 +451,8 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
 async fn asked_statement(st: &App, folder: &str, harness: &str) -> Option<String> {
     let prompts: Vec<String> = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).rev().take(12).map(|p| format!("- asked: {}", p.text.chars().take(240).collect::<String>())).collect();
     let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(10).map(|c| format!("- ran: {c}")).collect();
-    let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).collect();
+    let chats: Vec<String> = harness::saved_in(&home(), folder, 3).into_iter().rev().map(|s| format!("- chatted with an agent: {}", s.name.chars().take(240).collect::<String>())).collect();
+    let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).chain(chats).collect();
     let prompt = format!(
         "This is what someone did in their project folder \"{}\", oldest first:\n{}\n\nWrite one sentence that tells them, when they come back, where this work stands: what they were after, and the last concrete thing that happened. Name one real fact from the list. Say only what the list proves. No preamble, no quotes, no markdown, under 26 words.",
         name_of(folder),
@@ -637,9 +647,32 @@ async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, 
 }
 
 
+fn stash(file: &Path, page: &str) {
+    let _ = std::fs::write(file, page);
+}
+
+fn unstash(file: &Path) -> Option<String> {
+    let page = std::fs::read_to_string(file).ok();
+    let _ = std::fs::remove_file(file);
+    page
+}
+
+fn page_path(app: &AppHandle) -> PathBuf {
+    saved_path(app).with_file_name("page.json")
+}
+
+// WebView2 can drop local storage it has not written to disk yet when the app exits, so the page hands it over first
 #[tauri::command]
-fn quit_now(app: AppHandle) {
+fn quit_now(app: AppHandle, page: Option<String>) {
+    if let Some(p) = page {
+        stash(&page_path(&app), &p);
+    }
     app.exit(0);
+}
+
+#[tauri::command]
+fn kept_page(app: AppHandle) -> Option<String> {
+    unstash(&page_path(&app))
 }
 
 #[tauri::command]
@@ -1024,6 +1057,8 @@ fn hide_folder(app: AppHandle, path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    #[cfg(windows)]
+    os::set_backdrop(&app, settings.see_through);
     let mut s = read_saved(&app);
     s.settings = settings;
     write_saved(&app, &s)
@@ -1372,7 +1407,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::copy_last_block, agents::copy_text, agents::paste_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, kept_page, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
@@ -1383,8 +1418,26 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_saved_as_verbatim_windows_paths_load_forward_slashed() {
+        let s = parse_saved_on(true, r#"{"folders":["\\\\?\\C:\\Users\\me"],"roots":["C:\\code"],"hidden":["\\\\?\\c:\\old"]}"#);
+        assert_eq!(s.folders, ["C:/Users/me"]);
+        assert_eq!(s.roots, ["C:/code"]);
+        assert_eq!(s.hidden, ["C:/old"]);
+        assert_eq!(parse_saved_on(false, r#"{"folders":["/p/alpha"]}"#).folders, ["/p/alpha"]);
+    }
     use crate::ask::{answer_args, answers, qq_prompt, Tab};
     use crate::files::diff_of;
+
+    #[test]
+    fn the_page_handed_over_at_quit_comes_back_once() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("page.json");
+        stash(&file, r#"{"rume-screen-/p":"hello"}"#);
+        assert_eq!(unstash(&file).as_deref(), Some(r#"{"rume-screen-/p":"hello"}"#));
+        assert_eq!(unstash(&file), None);
+    }
 
     #[test]
     fn quick_questions_cannot_run_or_change_anything() {
@@ -1398,6 +1451,21 @@ mod tests {
         assert_eq!(codex.first(), Some(&"exec"));
         assert_eq!(codex.last(), Some(&"-"));
         assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+    }
+
+    #[test]
+    fn a_newer_agent_chat_in_a_folder_makes_last_time_stale() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        let db = rusqlite::Connection::open(home.path().join(".codex/state_5.sqlite")).unwrap();
+        db.execute_batch(
+            "create table threads (id text, cwd text, name text, title text, first_user_message text, updated_at_ms integer, updated_at integer, rollout_path text, archived integer);
+             insert into threads values ('t1', '/p/alpha', '', '', 'fix the login bug', 9000, 9, '/r/t1', 0);",
+        ).unwrap();
+        let st = App::default();
+        st.events.lock().unwrap().push(Event { at: 100, folder: "/p/alpha".into(), cmd: Some("codex resume t0".into()) });
+        assert_eq!(folder_key(&st, home.path(), "/p/alpha"), 9000);
+        assert_eq!(folder_key(&st, home.path(), "/p/beta"), 0);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export const copyText = (text: string) => invoke<void>('copy_text', { text });
+export const pasteText = () => invoke<string>('paste_text');
 
 export function copier() {
   let last = $state('');

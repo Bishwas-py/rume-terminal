@@ -34,7 +34,7 @@ pub fn cwd_filed_as(jsonl: &str, dir_name: &str) -> Option<String> {
 }
 
 pub fn transcript_cwd(jsonl: &str) -> Option<String> {
-    cwds(jsonl).next()
+    cwds(jsonl).next().map(|c| crate::os::slash(&c))
 }
 
 fn session_names(jsonl: &str) -> [Option<String>; 3] {

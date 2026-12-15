@@ -40,7 +40,7 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: String, cols: u16, rows: u16) -> Result<Vec<Pick>, String> {
+pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: String, cols: u16, rows: u16, row: Option<u16>) -> Result<Vec<Pick>, String> {
     if st.sessions.lock().unwrap().contains_key(&id) {
         return Ok(vec![]);
     }
@@ -125,7 +125,7 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
                     let st = app2.state::<App>();
                     for _ in 0..200 {
                         if let Some(s) = st.sessions.lock().unwrap().get_mut(&id2) {
-                            let _ = s.writer.write_all(b"\x1b[1;1R");
+                            let _ = s.writer.write_all(os::cursor_report(row.unwrap_or(0)).as_bytes());
                             break;
                         }
                         std::thread::sleep(std::time::Duration::from_millis(10));

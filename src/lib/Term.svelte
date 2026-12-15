@@ -13,6 +13,7 @@
   import { wheelLines, wheelReport } from '$lib/wheel';
   import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/shape';
+  import { replay } from '$lib/restore';
   import { inside } from '$lib/tabs';  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
@@ -22,6 +23,7 @@
     write: (d: string, done?: () => void) => void;
     text: (lines: number) => string;
     selection: () => string;
+    unselect: () => void;
     paste: (text: string) => void;
     find: (q: string, back?: boolean) => void;
     focus: () => void;
@@ -100,13 +102,13 @@
     term.open(el);
     const saved = localStorage.getItem(screenKey(id));
     // what the tab showed last time, then a dim rule, so an old screen (say a chat that already ended) doesn't pass for a live one
-    if (saved) term.write(`${saved}\x1b[0m\r\n\x1b[2m── last time ──\x1b[0m\r\n`);
+    const replayed = new Promise<void>((done) => (saved ? term.write(replay(saved), done) : done()));
     let changed = false;
     term.onWriteParsed(() => (changed = true));
     const save = () => {
       if (!changed) return;
       changed = false;
-      try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300 })); } catch {}
+      try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300, excludeModes: true, excludeAltBuffer: true })); } catch {}
     };
     const saver = setInterval(save, 3000);
     window.addEventListener('pagehide', save);
@@ -173,7 +175,7 @@
     ro.observe(el);
     fit.fit();
     onsize(id, term.cols, term.rows);
-    invoke<Pick[]>('pty_open', { id, folder, cols: term.cols || 100, rows: term.rows || 30 })
+    replayed.then(() => invoke<Pick[]>('pty_open', { id, folder, cols: term.cols || 100, rows: term.rows || 30, row: term.buffer.active.cursorY }))
       .then((picks) => onopen(id, picks))
       .catch((e) => term.write(`\r\ncould not start the shell: ${e}\r\n`));
     term.onData(send);
@@ -271,6 +273,7 @@
         return out.join('\n').trim();
       },
       selection: () => term.getSelection().trim(),
+      unselect: () => term.clearSelection(),
       paste: (t) => term.paste(t),
       find: (q, back) => (back ? search.findPrevious(q) : search.findNext(q)),
       focus: () => term.focus(),

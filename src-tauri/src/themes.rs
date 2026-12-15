@@ -77,9 +77,21 @@ pub(crate) fn theme_css(app: AppHandle, name: String) -> String {
 
 #[tauri::command]
 pub(crate) fn set_theme(app: AppHandle, name: String) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_theme(scheme_of(&theme_css(app.clone(), name.clone())));
+    }
     let mut s = read_saved(&app);
     s.theme = name;
     write_saved(&app, &s)
+}
+
+fn scheme_of(css: &str) -> Option<tauri::Theme> {
+    let at = css.find("color-scheme:")? + "color-scheme:".len();
+    match css[at..].split(';').next()?.trim() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -123,4 +135,17 @@ pub(crate) fn install_theme(app: AppHandle, path: String) -> Result<String, Stri
         std::fs::write(&to, css).map_err(|e| e.to_string())?;
     }
     Ok(to.file_stem().unwrap_or_default().slash())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_follows_the_themes_own_light_or_dark() {
+        assert_eq!(scheme_of(":root {\n  color-scheme: dark;\n  --bg: #0f1115;\n}"), Some(tauri::Theme::Dark));
+        assert_eq!(scheme_of(":root { color-scheme: light; --bg: #fbf8f1; }"), Some(tauri::Theme::Light));
+        assert_eq!(scheme_of(":root { color-scheme: light dark; }"), None);
+        assert_eq!(scheme_of(""), None);
+    }
 }
