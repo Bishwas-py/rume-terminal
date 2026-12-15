@@ -147,6 +147,34 @@ pub(crate) async fn tab_names(st: State<'_, App>, ids: Vec<String>, ai: String) 
     .map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+pub(crate) struct Busy {
+    what: String,
+    agent: bool,
+    title: Option<String>,
+    secs: u64,
+    asked: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Busy>, String> {
+    let Some(shell) = shell_of(&st, &id) else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        let procs = procs();
+        let (agent, p) = harness::running(&procs, shell)?;
+        Some(match agent {
+            Some(h) => {
+                let named = agent_named(h, p.pid, p.secs);
+                let asked = h.live_transcript(&home(), p.pid).and_then(|t| transcript::last_asks(&t, 1).pop());
+                Busy { what: h.bin.into(), agent: true, title: (named.name != h.bin).then_some(named.name), secs: p.secs, asked }
+            }
+            None => Busy { what: core::masked(&p.cmd), agent: false, title: None, secs: p.secs, asked: None },
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 // ponytail: takes the newest session saved for the chat's folder; two chats of one agent in one folder at once may pick the other one.
 #[tauri::command]
 pub(crate) async fn carry_chat(st: State<'_, App>, id: String, to: String) -> Result<(String, String), String> {

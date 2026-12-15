@@ -19,7 +19,7 @@
   import { seenLinks } from '$lib/shape';
   import { copyText } from '$lib/copy.svelte';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -504,8 +504,30 @@
     menu.popup();
   }
 
-  function closeTab(id = sid) {
+  let closeWarn = $state<{ id: string; text: string; last: string } | null>(null);
+  let closeTimer: ReturnType<typeof setTimeout>;
+  async function busyIn(id: string) {
+    if (logs[id] || readers[id]) return null;
+    const b = await invoke<{ what: string; agent: boolean; title: string | null; secs: number; asked: string | null } | null>('tab_busy', { id }).catch(() => null);
+    const screen = terms[id]?.text(12) ?? '';
+    if (!b || !working({ agent: b.agent, quiet: Date.now() - (sess[id]?.out ?? 0), waiting: WAITING.test(plain(screen)) })) return null;
+    const n = barTabs.indexOf(id);
+    const last = b.asked ?? screen.split('\n').filter((l) => l.trim()).pop()?.trim() ?? '';
+    return { name: b.title ? `${b.what} "${b.title}"` : b.what, tab: n < 0 ? '' : ` in tab ${n + 1}`, secs: b.secs, last: b.asked ? `last asked: ${last}` : last };
+  }
+
+  async function closeTab(id = sid) {
     if (!id) return;
+    if (closeWarn?.id !== id) {
+      const b = await busyIn(id);
+      if (b) {
+        closeWarn = { id, text: `${b.name} is running${b.tab}, started ${agoAt(Date.now() - b.secs * 1000, Date.now())}`, last: b.last };
+        clearTimeout(closeTimer);
+        closeTimer = setTimeout(() => (closeWarn = null), 8000);
+        return;
+      }
+    }
+    closeWarn = null;
     invoke('pty_close', { id });
     drop(id);
   }
@@ -1093,7 +1115,7 @@
     if (quitWarn) return invoke('quit_now');
     const runs = await invoke<{ cmd: string; folder: string }[]>('running_commands').catch(() => []);
     const busy = [
-      ...Object.entries(sess).filter(([, s]) => !s.done && s.last).map(([id, s]) => `${s.last.split(/\s+/)[0]} in ${nameOf(folderOf(id))}`),
+      ...(await Promise.all(Object.keys(terms).map(busyIn))).filter((b) => b !== null).map((b) => `${b.name}${b.tab}`),
       ...runs.map((r) => `${r.cmd} in ${nameOf(r.folder)}`),
       ...thinking.map((t) => `"${t.request}" in ${nameOf(t.folder)}`),
     ];
@@ -1605,6 +1627,9 @@
 {#if quitWarn}
   <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps('⌘Q')} <span class="dim">again quits anyway</span></div>
 {/if}
+{#if closeWarn}
+  <div class="quitwarn" role="alert"><span>{closeWarn.text}.{#if closeWarn.last}<span class="lastline dim">{closeWarn.last}</span>{/if}</span> {@render keycaps('⌘W')} <span class="dim">or × again closes it</span></div>
+{/if}
 {#if tip?.text}
   <div class="tip" role="tooltip" use:besideCursor={{ x: tip.x, y: tip.y }}>
     {#if /^[⌃⌥⇧⌘]*.$/u.test(tip.text)}{@render keycaps(tip.text)}{:else}{tip.text}{/if}
@@ -1626,6 +1651,7 @@
     padding: 10px 14px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: var(--r); background: var(--bg); box-shadow: 0 4px 16px var(--shade);
     white-space: nowrap; animation: rise 0.16s ease-out; }
   .quitwarn span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .quitwarn .lastline { display: block; max-width: 70ch; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .keys { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .keys kbd { min-width: 18px; height: 18px; padding: 0 4px; display: inline-grid; place-items: center; border: 1px solid var(--line);
     border-bottom-width: 2px; border-radius: var(--r); background: var(--soft); color: var(--text); font: 11px/1 var(--ui-font); }

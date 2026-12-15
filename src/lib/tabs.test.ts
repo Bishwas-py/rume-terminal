@@ -1,6 +1,13 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, inside, insertAfter, keepOrder, moved, projectAt, shiftOf } from './tabs';
+import { dropAt, inside, insertAfter, keepOrder, moved, projectAt, shiftOf, working } from './tabs';
+
+test('an agent counts as working only while it prints or waits on you, any other program always does', () => {
+  expect(working({ agent: true, quiet: 60_000, waiting: false })).toBe(false);
+  expect(working({ agent: true, quiet: 500, waiting: false })).toBe(true);
+  expect(working({ agent: true, quiet: 60_000, waiting: true })).toBe(true);
+  expect(working({ agent: false, quiet: 60_000, waiting: false })).toBe(true);
+});
 
 test('a folder belongs to the most specific project it sits inside, by whole folder names', () => {
   const projects = ['/Users/sam/Projects/alpha', '/Users/sam/Projects/beta', '/Users/sam/Projects/alpha/tools/gamma'];

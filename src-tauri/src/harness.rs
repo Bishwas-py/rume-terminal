@@ -133,6 +133,13 @@ pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
     None
 }
 
+pub fn running(procs: &[Proc], shell: u32) -> Option<(Option<&'static Harness>, &Proc)> {
+    if let Some((h, pid)) = under(procs, shell) {
+        return procs.iter().find(|p| p.pid == pid).map(|p| (Some(h), p));
+    }
+    foreground(procs, shell).or_else(|| procs.iter().find(|p| p.ppid == shell && p.secs >= 1)).map(|p| (None, p))
+}
+
 pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
     let front = procs.iter().find(|p| p.pid == shell)?.tpgid;
     procs.iter().find(|p| p.pid == front && front != shell)
@@ -375,6 +382,19 @@ mod tests {
         assert_eq!(foreground(&[], 20), None);
         assert_eq!(foreground(&[p(30, 1, 31, 9, "-zsh"), p(31, 30, 31, 5, "cat")], 30).map(|f| f.pid), Some(31));
         assert_eq!(foreground(&[p(30, 1, 30, 9, "-zsh"), p(31, 30, 30, 5, "sleep 9")], 30), None);
+    }
+
+    #[test]
+    fn a_tab_is_busy_with_its_agent_its_foreground_program_or_a_job_left_in_the_background() {
+        let p = |pid: u32, ppid: u32, front: u32, secs: u64, cmd: &str| Proc { pid, ppid, tpgid: front, secs, cmd: cmd.into() };
+        assert!(running(&[p(60, 1, 60, 9, "-zsh")], 60).is_none());
+        assert!(running(&[p(60, 1, 60, 9, "-zsh"), p(61, 60, 60, 0, "git status")], 60).is_none());
+        let agent = [p(30, 1, 31, 9, "-zsh"), p(31, 30, 31, 400, "node /opt/bin/claude"), p(32, 31, 31, 2, "rg foo")];
+        assert_eq!(running(&agent, 30).map(|(h, p)| (h.map(|h| h.bin), p.pid)), Some((Some("claude"), 31)));
+        let server = [p(40, 1, 41, 9, "-zsh"), p(41, 40, 41, 120, "python3 -m http.server")];
+        assert_eq!(running(&server, 40).map(|(h, p)| (h.is_none(), p.pid)), Some((true, 41)));
+        let job = [p(50, 1, 50, 9, "-zsh"), p(51, 50, 51, 30, "node server.js")];
+        assert_eq!(running(&job, 50).map(|(_, p)| p.pid), Some(51));
     }
 
     #[test]

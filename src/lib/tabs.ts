@@ -1,6 +1,8 @@
 export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
 
-export const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + '/');
+export const working = ({ agent, quiet, waiting }: { agent: boolean; quiet: number; waiting: boolean }) => !agent || waiting || quiet < 3000;
+
+export const inside =(path: string, dir: string) => path === dir || path.startsWith(dir + '/');
 
 export const projectAt = (cwd: string, projects: string[]) =>
   projects.filter((p) => inside(cwd, p)).sort((a, b) => b.length - a.length)[0];
