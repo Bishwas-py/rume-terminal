@@ -515,17 +515,36 @@ pub fn main_window(app: &tauri::App) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true)
         .effects(EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).build());
+    // Acrylic, Windows 11's own frosted glass, set once: reapplying a backdrop re-lays out the frameless window.
+    // See-through is the page's own opacity over it, and at 0 the page covers it.
     #[cfg(windows)]
-    // No backdrop: Windows draws Mica and Acrylic only on the window in front, and reapplying one re-lays out the frame.
-    // A clear window shows what is behind it, focused or not; see-through is the page's own opacity.
-    let w = w.decorations(false).browser_accelerator_keys(false);
+    let w = w.decorations(false).browser_accelerator_keys(false).effects(
+        tauri::window::EffectsBuilder::new().effect(tauri::window::Effect::Acrylic).state(tauri::window::EffectState::Active).build(),
+    );
     // Linux: Rume draws its own title bar and window buttons (as on Windows) instead of the desktop's frame plus a menu bar.
     #[cfg(target_os = "linux")]
     let w = w.decorations(false);
     let _w = w.build()?;
     #[cfg(windows)]
-    hear_drops(&_w);
+    {
+        hear_drops(&_w);
+        keep_backdrop_lit(&_w);
+    }
     Ok(())
+}
+
+// Windows dims Acrylic to a flat colour when the window is told it lost focus; telling it it is still lit keeps the glass.
+#[cfg(windows)]
+fn keep_backdrop_lit(w: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE;
+    unsafe extern "system" fn lit(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+        unsafe { DefSubclassProc(h, msg, if msg == WM_NCACTIVATE { WPARAM(1) } else { wp }, lp) }
+    }
+    if let Ok(h) = w.hwnd() {
+        unsafe { let _ = SetWindowSubclass(HWND(h.0), Some(lit), 1, 0); }
+    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
