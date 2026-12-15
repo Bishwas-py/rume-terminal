@@ -1712,7 +1712,8 @@
   .running { color: var(--ok); }
   .hint { margin: 8px 8px 0; line-height: 1.45; }
   main { flex: 1; min-width: min(calc(480px * var(--panel-zoom, 1)), 100%); display: flex; flex-direction: column; background: var(--term-g); }
-  .tabs { display: flex; height: 26px; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs > * { zoom: var(--panel-zoom, 1); }
+  .tabs { display: flex; height: calc(32px * var(--panel-zoom, 1)); font-weight: 600; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .tabcell { display: flex; align-items: center; flex-shrink: 0; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
   .tabcell.on { background: var(--soft); color: var(--text); box-shadow: inset 0 -1px 0 var(--term-bg), inset 0 2px 0 var(--accent); }
   .tabcell button:first-child { padding: 0 6px 0 12px; height: 100%; }
