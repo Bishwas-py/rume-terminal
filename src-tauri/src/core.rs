@@ -200,11 +200,12 @@ pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Child> {
     found.chain(known).filter(|p| seen.insert(p.clone())).map(child).collect()
 }
 
-pub fn first_folders(events: &[Event], home: &Path, limit: usize) -> Vec<String> {
+pub fn first_folders(events: &[Event], chats: &[(String, u64)], home: &Path, limit: usize) -> Vec<String> {
     let mut latest: HashMap<&str, u64> = HashMap::new();
-    for e in events.iter().filter(|e| !e.folder.is_empty()) {
-        let at = latest.entry(e.folder.as_str()).or_default();
-        *at = (*at).max(e.at);
+    let worked = events.iter().map(|e| (e.folder.as_str(), e.at)).chain(chats.iter().map(|(f, at)| (f.as_str(), *at)));
+    for (folder, at) in worked.filter(|(f, _)| !f.is_empty()) {
+        let last = latest.entry(folder).or_default();
+        *last = (*last).max(at);
     }
     let mut found: Vec<(&str, u64)> = latest.into_iter()
         .filter(|(f, _)| { let p = Path::new(f); p != home && p.is_dir() && is_project(p) && !is_root(p, home) })
@@ -2019,9 +2020,20 @@ not json at all
         let ev = |at: u64, f: &Path| Event { at, folder: f.to_string_lossy().into(), cmd: Some("ls".into()) };
         let events = vec![ev(1, &a), ev(5, &b), ev(9, &loose), ev(7, &h.join("Desktop")), ev(3, &c), ev(8, h), ev(6, &a)];
         let s = |p: &Path| p.to_string_lossy().into_owned();
-        assert_eq!(first_folders(&events, h, 3), vec![s(&a), s(&b), s(&c)]);
-        assert_eq!(first_folders(&events, h, 1), vec![s(&a)]);
-        assert!(first_folders(&[], h, 3).is_empty());
+        assert_eq!(first_folders(&events, &[], h, 3), vec![s(&a), s(&b), s(&c)]);
+        assert_eq!(first_folders(&events, &[], h, 1), vec![s(&a)]);
+        assert!(first_folders(&[], &[], h, 3).is_empty());
+    }
+
+    #[test]
+    fn first_folders_come_from_agent_chats_when_the_shell_history_has_no_cd() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        let (a, b) = (h.join("code/a"), h.join("Downloads/b"));
+        for p in [&a, &b] { project(p); }
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let chats = vec![(s(&a), 2), (s(&b), 9), (s(h), 5)];
+        assert_eq!(first_folders(&[], &chats, h, 3), vec![s(&b), s(&a)]);
     }
 
     #[test]

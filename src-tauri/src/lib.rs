@@ -510,7 +510,9 @@ async fn index(app: AppHandle) -> Result<(), String> {
     *st.events.lock().unwrap() = events;
     let mut s = read_saved(&app);
     if !s.indexed && s.folders.len() < 3 {
-        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &h, 3 + s.folders.len())
+        let chats: Vec<(String, u64)> = st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at))
+            .chain(kept_sessions(&st).into_values().map(|k| (k.folder, k.at))).collect();
+        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &chats, &h, 3 + s.folders.len())
             .into_iter().filter(|p| !s.folders.contains(p) && !s.hidden.contains(p)).take(3 - s.folders.len()).collect();
         s.folders.extend(more);
     }
