@@ -1233,10 +1233,13 @@ async fn find(app: AppHandle, query: String, extra: Vec<Item>, kind: Option<Stri
 
 fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String>, current: Option<String>) -> Vec<Item> {
     let code: Vec<Item> = match current.filter(|d| !d.is_empty() && kind.as_deref().is_none_or(|k| k == "file")) {
-        Some(dir) => core::rank_files(&project_files(&dir), &query, if kind.is_some() { 30 } else { 5 })
-            .into_iter()
-            .map(|rel| Item { kind: "file".into(), title: name_of(&rel), sub: rel.clone(), folder: dir.clone(), path: Some(format!("{dir}/{rel}")) })
-            .collect(),
+        Some(dir) => {
+            let (root, files) = project_files(&dir);
+            core::rank_files(&files, &query, if kind.is_some() { 30 } else { 5 })
+                .into_iter()
+                .map(|rel| Item { kind: "file".into(), title: name_of(&rel), sub: rel.clone(), folder: dir.clone(), path: Some(format!("{root}/{rel}")) })
+                .collect()
+        }
         None => Vec::new(),
     };
     let sessions: Vec<Item> = if kind.as_deref().is_none_or(|k| k == "session") {
@@ -1248,8 +1251,8 @@ fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<Strin
         }).collect()
     } else { Vec::new() };
     let rest: Vec<Item> = find_in(st, query, extra, kind).into_iter().filter(|i| i.path.is_none() || !code.iter().any(|c| c.path == i.path)).collect();
-    let mut all = sessions;
-    all.extend(code);
+    let mut all = code;
+    all.extend(sessions);
     all.extend(rest);
     all
 }
@@ -1427,6 +1430,27 @@ mod tests {
         moves.sort();
         assert_eq!(moves, vec![(s("a"), Some(s("a2"))), (s("b"), None)]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_subfolder_searches_its_whole_repo() {
+        let repo = std::env::temp_dir().join(format!("rume-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("src/routes")).unwrap();
+        std::fs::create_dir_all(repo.join("backend")).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        std::fs::write(repo.join("src/routes/page.svelte"), "x").unwrap();
+        std::fs::write(repo.join("backend/main.rs"), "x").unwrap();
+        let (root, files) = project_files(&repo.join("backend").to_string_lossy());
+        let root = std::fs::canonicalize(root).unwrap();
+        assert_eq!(root, std::fs::canonicalize(&repo).unwrap());
+        assert!(files.iter().any(|(f, _)| f == "src/routes/page.svelte"));
+        assert!(files.iter().any(|(f, _)| f == "backend/main.rs"));
+        let plain = std::env::temp_dir().join(format!("rume-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(project_files(&plain.to_string_lossy()).1.is_empty());
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&plain);
     }
 
     #[test]
