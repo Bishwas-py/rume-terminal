@@ -54,7 +54,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
     let by = app.state::<App>().last_cmd.lock().unwrap().get(&folder).cloned().unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let Ok((agent, pid)) = live_agent(shell) else { return Ok(Vec::new()) };
-        let made = agent.live_transcript(&home(), pid).map(|t| transcript::written_paths(&t)).unwrap_or_default();
+        let made = agent.live_transcript_file(&home(), pid).map(|f| transcript::written_paths(&f)).unwrap_or_default();
         let since = agent.live_started(&home(), pid).unwrap_or(0);
         Ok(made.into_iter().filter_map(|p| {
             let full = core::expand(&p, &home());

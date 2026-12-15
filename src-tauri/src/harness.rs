@@ -277,11 +277,14 @@ impl Harness {
     }
 
     pub fn live_transcript(&self, home: &Path, pid: u32) -> Option<String> {
+        transcript::tail(&self.live_transcript_file(home, pid)?)
+    }
+
+    pub fn live_transcript_file(&self, home: &Path, pid: u32) -> Option<std::path::PathBuf> {
         let Store::Transcripts(store) = &self.store else { return None };
         let file = format!("{}.jsonl", self.live_session(home, pid)?);
-        let path = std::fs::read_dir(self.root(home).join(store)).ok()?.flatten().map(|d| d.path().join(&file))
-            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max()?.1;
-        transcript::tail(&path)
+        Some(std::fs::read_dir(self.root(home).join(store)).ok()?.flatten().map(|d| d.path().join(&file))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max()?.1)
     }
 
     pub fn live_pid(&self, home: &Path, session: &str) -> Option<u32> {

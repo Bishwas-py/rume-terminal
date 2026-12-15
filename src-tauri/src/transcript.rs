@@ -91,7 +91,17 @@ pub fn last_asks(jsonl: &str, n: usize) -> Vec<String> {
     asks
 }
 
-pub fn written_paths(jsonl: &str) -> Vec<String> {
+pub fn written_paths(path: &Path) -> Vec<String> {
+    use std::io::BufRead;
+    let Ok(f) = std::fs::File::open(path) else { return Vec::new() };
+    let calls: String = std::io::BufReader::new(f).lines().map_while(Result::ok)
+        .filter(|l| l.contains("\"tool_use\""))
+        .map(|l| l + "\n")
+        .collect();
+    paths_in_calls(&calls)
+}
+
+fn paths_in_calls(jsonl: &str) -> Vec<String> {
     fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
         match v {
             Value::String(s) => out.push(s),
@@ -152,7 +162,18 @@ mod tests {
             call(r#"{"file_path":"/p/beta/shots/a.webp"}"#),
             "{\"partial".into(),
         ].concat();
-        assert_eq!(written_paths(&jsonl), vec!["/p/beta/shots/a.webp", "/p/beta/media/b.webp"]);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), &jsonl).unwrap();
+        assert_eq!(written_paths(file.path()), vec!["/p/beta/shots/a.webp", "/p/beta/media/b.webp"]);
+    }
+
+    #[test]
+    fn a_file_read_stays_found_after_its_large_result() {
+        let call = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"input\":{\"file_path\":\"/p/beta/shot.png\"}}]}}\n";
+        let image = format!("{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":\"{}\"}}]}}}}\n", "A".repeat(600 * 1024));
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("{call}{image}")).unwrap();
+        assert_eq!(written_paths(file.path()), vec!["/p/beta/shot.png"]);
     }
 
     #[test]
