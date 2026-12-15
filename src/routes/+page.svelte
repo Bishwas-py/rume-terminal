@@ -12,12 +12,15 @@
   import TaskLog from '$lib/TaskLog.svelte';
   import Reader from '$lib/Reader.svelte';
   import Term, { type TermApi, type Pick, screenKey } from '$lib/Term.svelte';
+  import { snapshot, unpack } from '$lib/restore';
   import Search, { type Item, type Did, type Thinking, type Later } from '$lib/Search.svelte';
   import SettingsBox, { type Settings } from '$lib/Settings.svelte';
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
-  import { copyText } from '$lib/copy.svelte';
+  import { base, caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, within } from '$lib/os.svelte';
+  import { copyText, pasteText } from '$lib/copy.svelte';
+  import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
   import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
@@ -100,6 +103,7 @@
   }
   let themes = $state({ dir: '', list: [] as string[], current: 'system' });
   let themeOpen = $state(false);
+  let maximized = $state(false);
   let settings = $state<Settings>({ see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: {}, font: '', suggest_on_open: true, prompt_row: true, combined_tabs: false, ai: true, bg: '' });
   const agent = $derived(settings.ai === false ? null : found);
   let settingsOpen = $state(false);
@@ -109,6 +113,18 @@
   let spin = $state(0);
   let showNav = $state(localStorage.getItem('rume-nav') !== '0');
   let showAside = $state(localStorage.getItem('rume-aside') !== '0');
+  // Small or tiled windows: panels fold away below these widths; the header buttons still peek one open.
+  const NAV_MIN = 760, ASIDE_MIN = 1100;
+  let vw = $state(window.innerWidth);
+  let peek = $state<'nav' | 'aside' | null>(null);
+  const folds = (min: number) => os.pc && vw < min;
+  const navOn = $derived(folds(NAV_MIN) ? peek === 'nav' : showNav);
+  const asideOn = $derived(folds(ASIDE_MIN) ? peek === 'aside' : showAside);
+  $effect(() => {
+    const onResize = () => { vw = window.innerWidth; if (vw >= ASIDE_MIN) peek = null; };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
   const W = { nav: 256, aside: 320 };
   let widths = $state({ nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside });
 
@@ -127,6 +143,12 @@
   }
 
   let assetsH = $state(+localStorage.getItem('rume-assets-h')! || 0);
+  function readLayout() {
+    showNav = localStorage.getItem('rume-nav') !== '0';
+    showAside = localStorage.getItem('rume-aside') !== '0';
+    widths = { nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside };
+    assetsH = +localStorage.getItem('rume-assets-h')! || 0;
+  }
   function resizeAssets(e: PointerEvent) {
     const box = (e.currentTarget as HTMLElement).nextElementSibling as HTMLElement;
     const start = e.clientY, from = box.offsetHeight, max = box.parentElement!.clientHeight - 120;
@@ -152,6 +174,7 @@
   let dragFrom = $state('');
 
   const roots = $derived(folders.filter((f) => f.root));
+  const home = $derived(roots.find((r) => r.name === '~')?.path ?? os.home);
   const sorted = $derived(
     folders.filter((f) => f.pinned && !f.root && !f.transient).sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting') || b.at - a.at),
   );
@@ -238,7 +261,7 @@
 
   function pollTasks() {
     const folder = current;
-    if (!folder || !showAside) return;
+    if (!folder || !asideOn) return;
     invoke<Task[]>('folder_tasks', { folder, ai: agent ?? '' }).then((list) => { if (folder === current) tasks = { folder, list }; }).catch(() => {});
   }
 
@@ -295,7 +318,7 @@
   const readyLater = (later: Later) => tell({ kind: 'ready', later });
 
   function openFile(path: string, folder?: string) {
-    const owner = folders.filter((f) => path.startsWith(f.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]?.path;
+    const owner = folders.filter((f) => within(path, f.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
     const f = folder ?? owner ?? current;
     if (!f) return;
     const id = sideTab(f, `file:${path}`, nameOf(path));
@@ -310,13 +333,11 @@
   }
 
   async function openPrinted(path: string) {
-    const full = path.replace(/^~(?=\/)/, home);
+    const full = path.replace(/^~(?=\/)/, os.home);
     if ((await invoke<string | null>('read_file', { path: full }).catch(() => null)) != null) openFile(full);
   }
   let extraIcons = $state<Record<string, string | null>>({});
   const icons = $derived({ ...extraIcons, ...Object.fromEntries(folders.map((f) => [f.path, f.icon])) });
-  const home = $derived(roots.find((r) => r.name === '~')?.path ?? '');
-  const tilde = (p: string) => (home && p.startsWith(home) ? '~' + p.slice(home.length) : p);
   const projectRoots = $derived(roots.filter((r) => r.name !== '~'));
   const curPicks = $derived(picks[sid] ?? []);
   const days = $derived(Object.entries(Object.groupBy(log, (e) => dayOf(e.at))));
@@ -325,9 +346,14 @@
     ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),  ]);
 
   const src = (p: string | null | undefined) => (p ? convertFileSrc(p) : '');
-  const nameOf = (p: string) => p.split('/').pop() || p;
+  const nameOf = base;
   const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
-  function toggle(which: 'nav' | 'aside') {
+  function toggle(which: 'nav' | 'aside', peekable = true) {
+    if (peekable && folds(which === 'nav' ? NAV_MIN : ASIDE_MIN)) {
+      peek = peek === which ? null : which;
+      setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+      return;
+    }
     if (which === 'nav') showNav = !showNav;
     else showAside = !showAside;
     localStorage.setItem('rume-nav', showNav ? '1' : '0');
@@ -488,18 +514,52 @@
     }
   }
 
+  // Windows draws native menus in its own light style, so Rume draws its menus itself there
+  type CtxItem = { label: string; keys?: string; disabled?: boolean; action: () => void } | 'sep';
+  let ctx = $state<{ x: number; y: number; items: CtxItem[] } | null>(null);
+  let ctxEl = $state<HTMLDivElement>();
+  function openCtx(e: MouseEvent, items: CtxItem[]) {
+    ctx = { x: e.clientX, y: e.clientY, items };
+    requestAnimationFrame(() => {
+      if (!ctx || !ctxEl) return;
+      const r = ctxEl.getBoundingClientRect();
+      ctx.x = Math.max(4, Math.min(ctx.x, innerWidth - r.width - 4));
+      ctx.y = Math.max(4, Math.min(ctx.y, innerHeight - r.height - 4));
+      ctxEl.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    });
+  }
+  function ctxKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.preventDefault(); ctx = null; return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...(ctxEl?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const i = all.indexOf(document.activeElement as HTMLButtonElement);
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+  }
+
   async function folderMenu(e: MouseEvent, f: Folder) {
     e.preventDefault();
+    if (os.pc) {
+      return openCtx(e, [
+        { label: 'open', action: () => select(f.path) },
+        { label: 'new tab here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
+        'sep',
+        { label: `show in ${os.files.toLowerCase()}`, keys: os.keys.reveal, action: () => revealItemInDir(f.path) },
+        { label: 'copy path', action: () => navigator.clipboard.writeText(f.path) },
+        'sep',
+        { label: 'remove from sidebar', keys: os.keys.hide_folder, disabled: f.name === '~', action: () => hideFolder(f.path) },
+      ]);
+    }
     const { Menu, PredefinedMenuItem } = await import('@tauri-apps/api/menu');
     const menu = await Menu.new({
       items: [
         { id: 'open', text: 'Open', action: () => select(f.path) },
         { id: 'tab', text: 'New Tab Here', action: () => { select(f.path); if (tabs[f.path]?.length) newTab(); } },
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        { id: 'reveal', text: 'Show in Finder', accelerator: 'CmdOrCtrl+Alt+R', action: () => revealItemInDir(f.path) },
+        { id: 'reveal', text: `Show in ${os.files}`, accelerator: os.keys.reveal, action: () => revealItemInDir(f.path) },
         { id: 'copy', text: 'Copy Path', action: () => copyText(f.path) },
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        { id: 'hide', text: 'Remove from Sidebar', accelerator: 'CmdOrCtrl+Alt+Backspace', enabled: f.name !== '~', action: () => hideFolder(f.path) },
+        { id: 'hide', text: 'Remove from Sidebar', accelerator: os.keys.hide_folder, enabled: f.name !== '~', action: () => hideFolder(f.path) },
       ],
     });
     menu.popup();
@@ -605,7 +665,7 @@
     if (!f?.pinned && !f?.root) {
       const [icon, category] = await invoke<[string | null, string]>('add_folder', { path });
       if (f) f.pinned = true;
-      else folders.push({ path, name: nameOf(path), last: '', at: Date.now(), icon, category, harness: 'zsh', root: false, said: null, pinned: true });
+      else folders.push({ path, name: nameOf(path), last: '', at: Date.now(), icon, category, harness: os.shell, root: false, said: null, pinned: true });
     }
     select(path);
   }
@@ -624,12 +684,12 @@
     }).catch(() => []);
     for (const p of found) extraIcons[p.path] ??= p.icon;
     projects = found.map((p) => ({ kind: 'project', title: p.name, sub: tilde(p.path.slice(0, -p.name.length - 1)), folder: p.path }));
-    if (home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: home });
+    if (os.home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: os.home });
   }
 
   async function addFolder() {
     const path = await pick({ directory: true, defaultPath: roots.find((r) => r.name !== '~')?.path });
-    if (typeof path === 'string') openFolder(path);
+    if (typeof path === 'string') openFolder(slash(path));
   }
 
   function pasteInto(folder: string, text: string | string[]) {
@@ -642,6 +702,9 @@
 
   async function dropFromOutside(dt: DataTransfer, folder: string) {
     const files = [...dt.files];
+    // WebView2 keeps a dropped file's real path from the page; handing it the files lets Rume read them
+    const webview = (window as { chrome?: { webview?: { postMessageWithAdditionalObjects?: (m: string, o: File[]) => void } } }).chrome?.webview;
+    if (files.length) webview?.postMessageWithAdditionalObjects?.('rume-drop', files);
     const uris = dt.getData('text/uri-list');
     const text = dt.getData('text/plain');
     let paths = files.length || dt.types.includes('Files') ? await invoke<string[]>('dropped_paths').catch(() => []) : [];
@@ -789,7 +852,7 @@
     readNames();
     const f = folders.find((x) => x.path === folderOf(id));
     if (f && !(tabs[f.path] ?? []).some((t) => sess[t] && !sess[t].done)) {
-      f.harness = 'zsh';
+      f.harness = os.shell;
       if (f.state === 'running') f.state = 'idle';
     }
     if (id === sid && picks[id]?.length) placePicks();
@@ -866,7 +929,8 @@
   function paint() {
     const root = document.documentElement.style;
     const ui = (settings.panel_size || 100) / 100;
-    root.setProperty('--alpha', String(1 - settings.see_through / 100));
+    // Linux windows are solid (no blur to see through), so see_through has nothing to show there
+    root.setProperty('--alpha', String(os.pc && !os.win ? 1 : 1 - settings.see_through / 100));
     root.setProperty('--term-font-size', `${+((settings.font_size || themeText()) * ease).toFixed(2)}px`);
     root.setProperty('--panel-zoom', String(ui * ease));
     if (settings.font) root.setProperty('--term-font', `"${settings.font}", var(--mono)`);
@@ -874,14 +938,17 @@
     window.dispatchEvent(new Event('rume-theme'));
   }
   function setSettings(s: Settings) {
+    const before = settings.panel_size;
     settings = {
       ...s,
       see_through: Math.min(60, Math.max(0, Math.round(+s.see_through || 0))),
       font_size: s.font_size ? textSize(+s.font_size) : 0,
       panel_size: s.panel_size && +s.panel_size !== 100 ? Math.min(200, Math.max(50, Math.round(+s.panel_size))) : 0,
     };
-    const z = (settings.panel_size || 100) / 100;
-    getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
+    if (settings.panel_size !== before) {
+      const z = (settings.panel_size || 100) / 100;
+      getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
+    }
     paint();
     invoke('set_settings', { settings: $state.snapshot(settings) });
   }
@@ -895,8 +962,8 @@
     const { theme, folders: nav, log: aside, bg, ...rest } = patch;
     if (typeof bg === 'string') await setBg(bg);
     if (!bg && typeof theme === 'string' && themes.list.includes(theme)) await applyTheme(theme);
-    if (typeof nav === 'boolean' && nav !== showNav) toggle('nav');
-    if (typeof aside === 'boolean' && aside !== showAside) toggle('aside');
+    if (typeof nav === 'boolean' && nav !== showNav) toggle('nav', false);
+    if (typeof aside === 'boolean' && aside !== showAside) toggle('aside', false);
     const known = Object.fromEntries(Object.entries(rest).filter(([k]) => k in settings));
     setSettings({ ...settings, ...known } as Settings);
     const onOff = (v: unknown, what: string) => `${what} ${v ? 'on' : 'off'}`;
@@ -966,7 +1033,7 @@
     themeOpen = false;
     if (BUILT_IN.includes(themes.current)) await copyTheme(themes.current);
     if (!folders.some((f) => f.path === themes.dir))
-      folders.push({ path: themes.dir, name: 'themes', last: '', at: Date.now(), icon: null, category: 'notes', harness: 'zsh', root: false, said: null, transient: true });
+      folders.push({ path: themes.dir, name: 'themes', last: '', at: Date.now(), icon: null, category: 'notes', harness: os.shell, root: false, said: null, transient: true });
     select(themes.dir);
     setTimeout(() => invoke('pty_write', { id: active[themes.dir] ?? themes.dir, data: `${harness}\r` }), 800);
   }
@@ -1062,6 +1129,7 @@
     startWith[to] = `${cmd}\r`;
     tabs[folder] = [...(tabs[folder] ?? []), to];
     active[folder] = to;
+    return to;
   }
 
   async function teachCommand(request: string, id: string) {
@@ -1111,15 +1179,19 @@
 
   let quitWarn = $state<string | null>(null);
   let quitTimer: ReturnType<typeof setTimeout>;
+  const bye = () => {
+    dispatchEvent(new Event('pagehide'));
+    return invoke('quit_now', { page: snapshot(localStorage) });
+  };
   async function quit() {
-    if (quitWarn) return invoke('quit_now');
+    if (quitWarn) return bye();
     const runs = await invoke<{ cmd: string; folder: string }[]>('running_commands').catch(() => []);
     const busy = [
       ...(await Promise.all(Object.keys(terms).map(busyIn))).filter((b) => b !== null).map((b) => `${b.name}${b.tab}`),
       ...runs.map((r) => `${r.cmd} in ${nameOf(r.folder)}`),
       ...thinking.map((t) => `"${t.request}" in ${nameOf(t.folder)}`),
     ];
-    if (!busy.length) return invoke('quit_now');
+    if (!busy.length) return bye();
     quitWarn = busy.length > 1 ? `${busy[0]} and ${busy.length - 1} more are still running` : `${busy[0]} is still running`;
     clearTimeout(quitTimer);
     quitTimer = setTimeout(() => (quitWarn = null), 3000);
@@ -1156,11 +1228,20 @@
     settings: () => (settingsOpen = !settingsOpen),
     reveal: () => current && revealItemInDir(current),
     hide_folder: () => hideFolder(),
+    copy: () => copyText(terms[sid]?.selection() ?? ''),
+    paste: async () => terms[sid]?.paste(await pasteText()),
   };
+
+  function menuAction(id: string) {
+    const t = id.match(/^tab_(\d)$/);
+    if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
+    else if (t) { const tab = barTabs[+t[1] - 1]; if (tab) show(tab); }
+    else MENU[id]?.();
+  }
 
   function keys(e: KeyboardEvent) {
     if (link && !e.defaultPrevented && handoffKey(e)) return;
-    const field = (e.target as HTMLElement)?.closest?.('input, textarea:not(.xterm-helper-textarea)');
+    const field = inField(e.target);
     if (e.metaKey && !e.altKey && !e.ctrlKey && !field && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       stepFolder(e.key === 'ArrowUp' ? -1 : 1);
@@ -1218,10 +1299,26 @@
     addEventListener('mousemove', track);
     addEventListener('mouseover', over);
     addEventListener('mousedown', hide);
+    addEventListener('blur', hide);
+    document.documentElement.addEventListener('mouseleave', hide);
     const noWebMenu = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest?.('input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]')) e.preventDefault();
+      const t = e.target as HTMLElement;
+      if (!inField(t)) e.preventDefault();
+      const act = t.closest?.('.xterm') && rightClick(os.pc, !!terms[sid]?.selection());
+      if (!act) return;
+      menuAction(act);
+      if (act === 'copy') terms[sid]?.unselect();
     };
     addEventListener('contextmenu', noWebMenu);
+    const shortcut = (e: KeyboardEvent) => {
+      const id = keyFor(e);
+      const field = inField(e.target);
+      if (!id || ((id === 'copy' || id === 'paste') && field) || (id === 'copy' && !terms[sid]?.selection())) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) menuAction(id);
+    };
+    addEventListener('keydown', shortcut, true);
     const offs: (() => void)[] = [];
     (async () => {
       indexing = [];
@@ -1233,38 +1330,28 @@
       paint();
       followScreen();
       offs.push(await getCurrentWindow().onMoved(followScreen), await getCurrentWindow().onScaleChanged(followScreen));
+      if (os.controls) {
+        const w = getCurrentWindow();
+        const sync = async () => { maximized = await w.isMaximized().catch(() => false); };
+        await sync();
+        offs.push(await w.onResized(sync));
+      }
       folders = data.folders;
       followed = data.moved;
       log = data.log;
       harness = data.harness;
-      invoke<string | null>('ready_harness').then((h) => (found = h)).catch(() => (found = null));
-      offs.push(await listen<[string, string]>('said', ({ payload: [path, text] }) => {
-        const f = folders.find((x) => x.path === path);
-        if (f) f.said = text;
-      }));
-      if (!data.indexed) {
-        const off = await listen<{ label: string; detail: string }>('index-step', ({ payload }) => indexing?.push(payload));
-        await invoke('index').catch((e) => indexing?.push({ label: 'could not read history', detail: String(e) }));
-        await new Promise((r) => setTimeout(r, 700));
-        off();
-        folders = (await invoke<{ folders: Folder[] }>('load')).folders;
+      if (os.pc) {
+        document.documentElement.classList.add('win');
+        if (!os.win) document.documentElement.classList.add('linux');
+        // the webview's own right-click menu (back, refresh, print) is a browser's, not Rume's; text fields keep theirs
+        const noMenu = (e: MouseEvent) => {
+          const t = e.target as HTMLElement;
+          if (!t.closest('input, textarea') || t.closest('.xterm')) e.preventDefault();
+        };
+        window.addEventListener('contextmenu', noMenu);
+        offs.push(() => window.removeEventListener('contextmenu', noMenu));
       }
-      clearInterval(spinner);
-      indexing = null;
-      if (!(await restoreTabs()) && list[0]) select(list[0].path);
-      setTimeout(readNames, 1500);
-      restored = true;
-
-      offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
-      offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
-        if (on && waiting) { openNotice(waiting); waiting = null; }
-      }));
-      offs.push(await listen<string>('menu', ({ payload }) => {
-        const t = payload.match(/^tab_(\d)$/);
-        if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
-        else if (t) { const id = barTabs[+t[1] - 1]; if (id) show(id); }
-        else MENU[payload]?.();
-      }));
+      // before any terminal opens, so none of a shell's first output is missed
       offs.push(await listen<[string, string, number]>('pty', ({ payload: [id, data, bytes] }) => {
         const parsed = () => invoke('pty_parsed', { id, bytes }).catch(() => {});
         if (!terms[id]) parsed();
@@ -1288,6 +1375,31 @@
         }
         if (s) s.out = Date.now();
       }));
+      invoke<string | null>('ready_harness').then((h) => (found = h)).catch(() => (found = null));
+      offs.push(await listen<[string, string]>('said', ({ payload: [path, text] }) => {
+        const f = folders.find((x) => x.path === path);
+        if (f) f.said = text;
+      }));
+      if (!data.indexed) {
+        const off = await listen<{ label: string; detail: string }>('index-step', ({ payload }) => indexing?.push(payload));
+        await invoke('index').catch((e) => indexing?.push({ label: 'could not read history', detail: String(e) }));
+        await new Promise((r) => setTimeout(r, 700));
+        off();
+        folders = (await invoke<{ folders: Folder[] }>('load')).folders;
+      }
+      clearInterval(spinner);
+      indexing = null;
+      const page = await invoke<string | null>('kept_page').catch(() => null);
+      if (page) { unpack(page, localStorage); readLayout(); }
+      if (!(await restoreTabs()) && list[0]) select(list[0].path);
+      setTimeout(readNames, 1500);
+      restored = true;
+
+      offs.push(await listen<[Omit<Finished, 'ok'>, boolean]>('run-done', ({ payload: [r, ok] }) => tell({ kind: 'done', run: { ...r, ok } })));
+      offs.push(await getCurrentWindow().onFocusChanged(({ payload: on }) => {
+        if (on && waiting) { openNotice(waiting); waiting = null; }
+      }));
+      offs.push(await listen<string>('menu', ({ payload }) => menuAction(payload)));
       offs.push(await listen<[string, string]>('command', ({ payload: [id, cmd] }) => {
         const folder = folderOf(id);
         (commands[folder] ??= []).unshift({ cmd, at: Date.now() });
@@ -1317,7 +1429,7 @@
       if (Math.floor(now / 1000) % 2 === 0) pollTasks();
       else readNames();
     }, 1000);
-    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('contextmenu', noWebMenu); };
+    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('blur', hide); document.documentElement.removeEventListener('mouseleave', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
   });
 </script>
 
@@ -1328,24 +1440,33 @@
 {/if}
 
 <div class="app">
-  <header data-tauri-drag-region>
+  <header data-tauri-drag-region={os.controls ? 'deep' : ''} class:selfdrawn={os.controls}>
     <div class="seg panels">
-      <button class:on={showNav} aria-pressed={showNav} onclick={() => toggle('nav')} title="⌘B">folders</button>
+      <button class:on={navOn} aria-pressed={navOn} onclick={() => toggle('nav')} title={keyOf('toggle_nav')}>folders</button>
     </div>
-    <div class="title" data-tauri-drag-region>
+    <div class="title" data-tauri-drag-region={os.controls ? 'deep' : ''}>
       {#if cur}{#if cur.icon}<img class="ticon" src={src(cur.icon)} alt="" />{:else if !cur.root}<span class="ticon dim">{@html svg(cur.category)}</span>{/if}{cur.name} <span class="dim">{[cur.harness, sizes[sid]?.join('×')].filter(Boolean).join('  ')}</span>{/if}
     </div>
     <button class="searchbar" onclick={() => openSearch()}>
-      <span>search folders, commands, files</span>
-      {@render keycaps('⌘K')}
+      <span><span class="long">search folders, commands, files</span><span class="short">search</span></span>
+      {@render keycaps(keyOf('search'))}
     </button>
     <div class="seg panels">
-      <button class:on={showAside} aria-pressed={showAside} onclick={() => toggle('aside')} title="⌥⌘B">log</button>
+      <button class:on={asideOn} aria-pressed={asideOn} onclick={() => toggle('aside')} title={keyOf('toggle_aside')}>log</button>
     </div>
+    {#if os.controls}
+      <div class="wins">
+        <button onclick={() => getCurrentWindow().minimize()} aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor"/></svg></button>
+        <button onclick={() => getCurrentWindow().toggleMaximize()} aria-label={maximized ? 'Restore' : 'Maximize'}><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          {#if maximized}<path d="M2.5 2.5v-2h7v7h-2" fill="none" stroke="currentColor"/><rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor"/>{:else}<rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/>{/if}
+        </svg></button>
+        <button class="shut" onclick={quit} aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor"/></svg></button>
+      </div>
+    {/if}
   </header>
 
   <div class="body" style:--nav-w="{widths.nav}px" style:--aside-w="{widths.aside}px">
-    {#if showNav}
+    {#if navOn}
     <nav aria-label="Folders" onmouseenter={() => { navHover = true; hold(); }} onmouseleave={() => { navHover = false; hold(400); }}>
       <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize folders" title="drag to resize, double click to reset"
         onpointerdown={(e) => resize(e, 'nav')} ondblclick={() => resetWidth('nav')}></div>
@@ -1355,11 +1476,11 @@
             <span class="dim">{tilde(projectRoots[0].path).slice(0, -projectRoots[0].name.length)}</span><b class="clip">{projectRoots[0].name}</b>
             {#if projectRoots.length > 1}<span class="dim">+{projectRoots.length - 1}</span>{/if}
           {:else}<b class="clip">projects</b>{/if}
-          {@render keycaps('⌘O')}
+          {@render keycaps(keyOf('browse'))}
           <span class="dim">›</span>
         </button>
       </div>
-      <div class="head"><h2>folders</h2><button class="add" onclick={addFolder} aria-label="Add a folder" data-tip="choose a folder in Finder">+</button></div>
+      <div class="head"><h2>folders</h2><button class="add" onclick={addFolder} aria-label="Add a folder" data-tip={`choose a folder in ${os.files}`}>+</button></div>
       {#if followed.length}
         <div class="followed tiny">
           <p>{#each followed as [from, to], i (from)}{#if i}<br />{/if}<b>{nameOf(to)}</b> moved to {tilde(to.slice(0, -nameOf(to).length - 1))}, so Rume followed it.{/each}</p>
@@ -1402,9 +1523,9 @@
             {#if !settings.combined_tabs && (tabs[f.path]?.length ?? 0) > 1}
               {#each tabs[f.path] as t, i (t)}
                 {@const s = sess[t]}
-                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? `⌘${i + 1}` : undefined}>
+                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>
                   <span class="dim">{i + 1}</span>
-                  <span class="clip">{logs[t] || readers[t] ? titles[t] : names[t] ?? 'zsh'}</span>
+                  <span class="clip">{logs[t] || readers[t] ? titles[t] : names[t] ?? os.shell}</span>
                   <span class="tiny" class:waiting={s?.state === 'waiting'} class:running={s?.state === 'running'}>{s ? stateText(s) : ''}</span>
                 </button>
               {/each}
@@ -1412,7 +1533,7 @@
           </div>
         {/each}
       </div>
-      <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : '⌘O to add your projects'}</p>
+      <p class="hint dim tiny">{list.length ? 'drag a folder into the terminal to bring its last session along' : `${keyOf('browse')} to add your projects`}</p>
     </nav>
     {/if}
 
@@ -1426,8 +1547,8 @@
               style:transform={tabShift(i) ? `translateX(${tabShift(i)}px)` : undefined}
               onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}
               onmousedown={(e) => e.button === 1 && e.preventDefault()} onauxclick={(e) => e.button === 1 && closeTab(t)}>
-              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? `⌘${i + 1}  ` : ''}${nameOf(folderOf(t))}` : i < 9 ? `⌘${i + 1}` : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? 'zsh'}</span></button>
-              <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title="⌘W">×</button>
+              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? keyOf(`tab_${i + 1}`) + '  ' : ''}${nameOf(folderOf(t))}` : i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? os.shell}</span></button>
+              <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title={keyOf('close_tab')}>×</button>
             </span>
           {/each}
         </div>
@@ -1460,10 +1581,10 @@
               <p><span class="ok">✓</span> {s.label} <span class="dim">{s.detail}</span></p>
             {/each}
             <p><span class="accent">{SPIN[spin]}</span> <span class="dim">{indexing.length < 6 ? 'reading…' : 'done'}</span></p>
-            <p class="dim">everything stays on this Mac. nothing is sent anywhere.</p>
+            <p class="dim">everything stays on this {os.machine}. nothing is sent anywhere.</p>
           </div>
         {:else if !curTabs.length}
-          <p class="empty dim">{folders.length ? 'pick a folder, or ⌘T for a shell here' : 'open a folder with + to start'}</p>
+          <p class="empty dim">{folders.length ? `pick a folder, or ${keyOf('new_tab')} for a shell here` : 'open a folder with + to start'}</p>
         {/if}
 
         {#if curPicks.length && pickTop !== null}
@@ -1496,9 +1617,9 @@
         {/if}
       </div>
       <footer class="status dim">
-        {#if cur}<span class="clip">{cur.path.replace(/^\/Users\/[^/]+/, '~')}</span>{/if}
-        <span class="grow"></span><span>⌘T tab  ⌘L keep  ⌘F find</span>
-        <button class="themebtn" onclick={() => (themeOpen = !themeOpen)} aria-expanded={themeOpen} title="⌘,">theme {themes.current}</button>
+        {#if cur}<span class="clip">{tilde(cur.path)}</span>{/if}
+        <span class="grow"></span><span>{keyOf('new_tab')} tab  {keyOf('keep')} keep  {keyOf('find')} find</span>
+        <button class="themebtn" onclick={() => (themeOpen = !themeOpen)} aria-expanded={themeOpen} title={keyOf('settings')}>theme {themes.current}</button>
         {#if themeOpen}
           <div class="themes" role="menu">
             {#each themes.list as t (t)}
@@ -1514,7 +1635,7 @@
       </footer>
     </main>
 
-    {#if showAside}
+    {#if asideOn}
     <aside aria-label="Log and assets">
       <div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize log" title="drag to resize, double click to reset"
         onpointerdown={(e) => resize(e, 'aside')} ondblclick={() => resetWidth('aside')}></div>
@@ -1530,7 +1651,7 @@
         <div class="writebox">
           <div class="compose" bind:this={composer} contenteditable="true" role="textbox" tabindex="0" aria-multiline="true" aria-label="Write a thought"
             onkeydown={composerKey} onpaste={composerPaste} oninput={renumber} onclick={composerClick}></div>
-          {#if blank}<div class="writehint" aria-hidden="true">think here, or paste an image. enter keeps it, ⇧enter new line, ⌘L keeps the terminal selection</div>{/if}
+          {#if blank}<div class="writehint" aria-hidden="true">think here, or paste an image. enter keeps it, ⇧enter new line, {keyOf('keep')} keeps the terminal selection</div>{/if}
         </div>
         <div class="entries">
           {#each days as [day, entries] (day)}
@@ -1613,6 +1734,20 @@
   </div>
 {/if}
 
+{#if ctx}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="ctxback" onpointerdown={() => (ctx = null)} oncontextmenu={(e) => { e.preventDefault(); ctx = null; }}></div>
+  <div class="ctx" role="menu" tabindex="-1" bind:this={ctxEl} style:left="{ctx.x}px" style:top="{ctx.y}px" onkeydown={ctxKey}>
+    {#each ctx.items as it, i (i)}
+      {#if it === 'sep'}<hr />{:else}
+        <button role="menuitem" disabled={it.disabled} onclick={() => { ctx = null; it.action(); }}>
+          <span>{it.label}</span>{#if it.keys}<span class="dim">{it.keys}</span>{/if}
+        </button>
+      {/if}
+    {/each}
+  </div>
+{/if}
+
 {#if searching}
   <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
@@ -1625,17 +1760,17 @@
   </div>
 {/snippet}
 {#snippet keycaps(combo: string)}
-  <span class="keys">{#each [...combo] as k, i}{#if i}<span class="plus">+</span>{/if}<kbd>{k}</kbd>{/each}</span>
+  <span class="keys">{#each caps(combo) as k, i}{#if i}<span class="plus">+</span>{/if}<kbd>{k}</kbd>{/each}</span>
 {/snippet}
 {#if quitWarn}
-  <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps('⌘Q')} <span class="dim">again quits anyway</span></div>
+  <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps(keyOf('quit'))} <span class="dim">again quits anyway</span></div>
 {/if}
 {#if closeWarn}
   <div class="quitwarn" role="alert"><span>{closeWarn.text}.{#if closeWarn.last}<span class="lastline dim">{closeWarn.last}</span>{/if}</span> {@render keycaps('⌘W')} <span class="dim">or × again closes it</span></div>
 {/if}
 {#if tip?.text}
   <div class="tip" role="tooltip" use:besideCursor={{ x: tip.x, y: tip.y }}>
-    {#if /^[⌃⌥⇧⌘]*.$/u.test(tip.text)}{@render keycaps(tip.text)}{:else}{tip.text}{/if}
+    {#if isKeyLabel(tip.text)}{@render keycaps(tip.text)}{:else}{tip.text}{/if}
   </div>
 {/if}
 {#if settingsOpen}
@@ -1647,6 +1782,11 @@
   .app { height: 100vh; display: flex; flex-direction: column; }
   header > *, .status > * { zoom: var(--panel-zoom, 1); }
   header { height: calc(38px * var(--panel-zoom, 1)); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 84px; background: var(--side-g); border-bottom: 1px solid var(--line); }
+  header.selfdrawn { padding: 0 0 0 10px; }
+  .wins { display: flex; align-self: stretch; margin-left: 6px; }
+  .wins button { width: 44px; display: grid; place-items: center; border: 0; border-radius: 0; background: none; color: var(--dim); cursor: pointer; }
+  .wins button:hover { background: var(--line); color: var(--text); }
+  .wins .shut:hover { background: #c42b1c; color: #fff; }
   .tip { position: fixed; z-index: 50; max-width: 320px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg);
     color: var(--text); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 2px 8px var(--shade);
     display: flex; align-items: center; gap: 4px; }
@@ -1665,6 +1805,11 @@
   .searchbar { width: 280px; height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; border-radius: var(--r); border: 1px solid var(--line); background: var(--bg); color: var(--dim); }
   .searchbar:hover { color: var(--text); }
   .searchbar > span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .searchbar { width: clamp(150px, 24vw, 300px); }
+  .searchbar .short { display: none; }
+  @media (max-width: 1100px) { .title .dim { display: none; } }
+  @media (max-width: 950px) { .searchbar .long { display: none; } .searchbar .short { display: inline; } }
+  @media (max-width: 700px) { header { gap: 6px; } .searchbar :global(.keys) { display: none; } .searchbar { width: 90px; } }
   .body { flex: 1; display: flex; min-height: 0; }
   .grip { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; z-index: 5; cursor: col-resize; }
   .grip:hover { background: var(--line); }
@@ -1684,6 +1829,13 @@
   .add { width: 20px; height: 20px; border-radius: var(--r); text-align: center; color: var(--dim); }
   .add:hover { background: var(--soft); color: var(--text); }
   .folders { overflow-y: auto; flex: 1; min-height: 0; }
+  .ctxback { position: fixed; inset: 0; z-index: 90; }
+  .ctx { position: fixed; z-index: 91; min-width: 220px; padding: 4px; background: var(--side); border: 1px solid var(--line); border-radius: var(--r, 6px);
+    box-shadow: 0 8px 24px var(--shade); font: var(--ui-size, 12px)/1.4 var(--ui-font, var(--mono)); outline: none; }
+  .ctx button { width: 100%; display: flex; justify-content: space-between; gap: 24px; padding: 5px 10px; border-radius: 4px; text-align: left; color: var(--text); white-space: nowrap; }
+  .ctx button:hover:not(:disabled), .ctx button:focus-visible { background: var(--sel); outline: none; }
+  .ctx button:disabled { color: var(--dim); opacity: 0.6; }
+  .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
   .folder { width: 100%; display: flex; gap: 8px; align-items: flex-start; padding: 5px 8px; border-radius: var(--r); border-left: 2px solid transparent; }
   .folder:hover { background: var(--soft); }
   .folder.sel { background: var(--sel); border-left-color: var(--accent); }

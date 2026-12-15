@@ -58,7 +58,7 @@ pub(crate) fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
         let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(ev) = res else { return };
             for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
-                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.slash()));
             }
         })
         .map_err(|e| e.to_string())?;
@@ -67,7 +67,7 @@ pub(crate) fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
     }
     let current = read_saved(&app).theme;
     let current = if list.contains(&current) { current } else { "system".into() };
-    Ok(Themes { dir: dir.to_string_lossy().into(), list, current })
+    Ok(Themes { dir: dir.slash(), list, current })
 }
 
 #[tauri::command]
@@ -77,9 +77,21 @@ pub(crate) fn theme_css(app: AppHandle, name: String) -> String {
 
 #[tauri::command]
 pub(crate) fn set_theme(app: AppHandle, name: String) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_theme(scheme_of(&theme_css(app.clone(), name.clone())));
+    }
     let mut s = read_saved(&app);
     s.theme = name;
     write_saved(&app, &s)
+}
+
+fn scheme_of(css: &str) -> Option<tauri::Theme> {
+    let at = css.find("color-scheme:")? + "color-scheme:".len();
+    match css[at..].split(';').next()?.trim() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -90,7 +102,7 @@ pub(crate) fn copy_theme(app: AppHandle, from: String, name: String) -> Result<S
     }
     let body = std::fs::read_to_string(theme_file(&app, &from)?).unwrap_or_default();
     std::fs::write(&to, format!("/* {name}, started from {from}. */\n{body}")).map_err(|e| e.to_string())?;
-    Ok(to.file_stem().unwrap_or_default().to_string_lossy().into())
+    Ok(to.file_stem().unwrap_or_default().slash())
 }
 
 #[tauri::command]
@@ -122,5 +134,18 @@ pub(crate) fn install_theme(app: AppHandle, path: String) -> Result<String, Stri
         let css = theme_from(stem, &text).ok_or("not a theme Rume can read")?;
         std::fs::write(&to, css).map_err(|e| e.to_string())?;
     }
-    Ok(to.file_stem().unwrap_or_default().to_string_lossy().into())
+    Ok(to.file_stem().unwrap_or_default().slash())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_follows_the_themes_own_light_or_dark() {
+        assert_eq!(scheme_of(":root {\n  color-scheme: dark;\n  --bg: #0f1115;\n}"), Some(tauri::Theme::Dark));
+        assert_eq!(scheme_of(":root { color-scheme: light; --bg: #fbf8f1; }"), Some(tauri::Theme::Light));
+        assert_eq!(scheme_of(":root { color-scheme: light dark; }"), None);
+        assert_eq!(scheme_of(""), None);
+    }
 }

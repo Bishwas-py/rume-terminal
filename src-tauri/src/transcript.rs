@@ -1,4 +1,5 @@
 use crate::core::{one_line, path_slug, printed_paths};
+use crate::os::Slash;
 use serde_json::Value;
 use std::path::Path;
 
@@ -29,11 +30,11 @@ fn cwds(jsonl: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 pub fn cwd_filed_as(jsonl: &str, dir_name: &str) -> Option<String> {
-    cwds(jsonl).find_map(|c| Path::new(&c).ancestors().map(|a| a.to_string_lossy().into_owned()).find(|a| path_slug(a) == dir_name))
+    cwds(jsonl).find_map(|c| Path::new(&c).ancestors().map(|a| a.slash()).find(|a| path_slug(a) == dir_name))
 }
 
 pub fn transcript_cwd(jsonl: &str) -> Option<String> {
-    cwds(jsonl).next()
+    cwds(jsonl).next().map(|c| crate::os::slash(&c))
 }
 
 fn session_names(jsonl: &str) -> [Option<String>; 3] {
@@ -164,7 +165,7 @@ mod tests {
         ].concat();
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), &jsonl).unwrap();
-        assert_eq!(written_paths(file.path()), vec!["/p/beta/shots/a.webp", "/p/beta/media/b.webp"]);
+        assert_eq!(written_paths(file.path()), ["/p/beta/shots/a.webp", "/p/beta/media/b.webp"].map(crate::os::slash));
     }
 
     #[test]
@@ -173,7 +174,7 @@ mod tests {
         let image = format!("{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":\"{}\"}}]}}}}\n", "A".repeat(600 * 1024));
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), format!("{call}{image}")).unwrap();
-        assert_eq!(written_paths(file.path()), vec!["/p/beta/shot.png"]);
+        assert_eq!(written_paths(file.path()), [crate::os::slash("/p/beta/shot.png")]);
     }
 
     #[test]

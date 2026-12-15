@@ -94,6 +94,10 @@ impl Backlog {
 }
 
 fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
+    // all of ~ would report every file any program writes anywhere under home; tabs there show their agent's files instead
+    if Path::new(folder) == home() {
+        return Ok(());
+    }
     let mut ws = st.watchers.lock().unwrap();
     if ws.contains_key(folder) {
         return Ok(());
@@ -110,11 +114,11 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
             if is_ignored(rel) || !p.is_file() {
                 continue;
             }
-            let name = name_of(&p.to_string_lossy());
+            let name = name_of(&p.slash());
             let low = name.to_lowercase();
             if low.contains("icon") || low.contains("logo") || low.contains("favicon") {
                 if let Some(i) = find_icon(&root) {
-                    let _ = app2.emit("icon", (&key, i.to_string_lossy()));
+                    let _ = app2.emit("icon", (&key, i.slash()));
                 }
             }
         }
@@ -126,32 +130,33 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: String, cols: u16, rows: u16) -> Result<Vec<Pick>, String> {
+pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: String, cols: u16, rows: u16, row: Option<u16>) -> Result<Vec<Pick>, String> {
     if st.sessions.lock().unwrap().contains_key(&id) {
         return Ok(vec![]);
     }
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| e.to_string())?;
-    let mut cmd = CommandBuilder::new(shell());
-    cmd.arg("-l");
+    let sh = shell();
+    let mut cmd = CommandBuilder::new(&sh);
     let cwd = nearest_dir(Path::new(&folder));
     if cwd != Path::new(&folder) {
         cmd.env("RUME_GONE", &folder);
     }
     cmd.cwd(&cwd);
-    cmd.env("RUME_GIT", git().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    cmd.env("RUME_GIT", git().map(|p| p.slash()).unwrap_or_default());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "rume");
     // Rume lists the folders itself, so shells open one level down and skip login greetings guarded on SHLVL 1.
     cmd.env("SHLVL", "1");
-    if shell().ends_with("/zsh") {
-        let dir = saved_path(&app).with_file_name("shell");
-        let files = [(".zshenv", include_str!("../shell/zshenv")), (".zprofile", include_str!("../shell/zprofile")), (".zshrc", include_str!("../shell/zshrc"))];
-        if std::fs::create_dir_all(&dir).is_ok() && files.iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok()) {
-            cmd.env("ZDOTDIR", &dir);
-        }
+    let kind = Shell::of(&sh);
+    let dir = saved_path(&app).with_file_name("shell");
+    let ready = !kind.files().is_empty() && std::fs::create_dir_all(&dir).is_ok() && kind.files().iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok());
+    let dir = ready.then_some(dir.as_path());
+    cmd.args(kind.args(dir));
+    for (k, v) in kind.env(dir) {
+        cmd.env(k, v);
     }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
     drop(pair.slave);
@@ -159,14 +164,34 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let backlog = Arc::new(Backlog::new(BACKLOG_HIGH, BACKLOG_LOW, BACKLOG_STALE));
     let (tx, rx) = sync_channel::<Vec<u8>>(256);
-    let gate = backlog.clone();
+    let (gate, app1, id1) = (backlog.clone(), app.clone(), id.clone());
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
+        // ConPTY opens by asking where the cursor is (ESC[6n) and prints nothing until it hears back.
+        // The page may not be listening yet, so Rume answers that first question itself.
+        let mut asked = os::WINDOWS;
         loop {
             gate.wait_for_room();
-            match reader.read(&mut buf) {
-                Ok(n) if n > 0 && tx.send(buf[..n].to_vec()).is_ok() => {}
-                _ => break,
+            let Ok(n) = reader.read(&mut buf) else { break };
+            if n == 0 {
+                break;
+            }
+            let mut chunk = buf[..n].to_vec();
+            if std::mem::take(&mut asked) {
+                if let Some(at) = chunk.windows(4).position(|w| w == b"\x1b[6n") {
+                    chunk.drain(at..at + 4);
+                    let st = app1.state::<App>();
+                    for _ in 0..200 {
+                        if let Some(s) = st.sessions.lock().unwrap().get_mut(&id1) {
+                            let _ = s.writer.write_all(os::cursor_report(row.unwrap_or(0)).as_bytes());
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
+            if !chunk.is_empty() && tx.send(chunk).is_err() {
+                break;
             }
         }
     });
@@ -192,7 +217,8 @@ pub(crate) fn pty_write(app: AppHandle, st: State<App>, id: String, data: String
     let mut ss = st.sessions.lock().unwrap();
     let s = ss.get_mut(&id).ok_or("no session")?;
     let cmd = feed_input(&mut s.line, &data);
-    let at_prompt = s.child.process_id().is_some_and(|sh| s.master.process_group_leader() == Some(sh as i32));
+    // only a submitted line needs it, and it must be taken before the shell starts running that line
+    let at_prompt = cmd.is_some() && s.child.process_id().is_some_and(|sh| os::at_prompt(&*s.master, sh));
     s.writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
     let folder = s.folder.clone();
     drop(ss);

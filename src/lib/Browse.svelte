@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { digits } from '$lib/digits';
+  import { base, keyOf } from '$lib/os.svelte';
 
   type Child = { path: string; name: string; at: number; icon: string | null };
   type Prompt = { folder: string; text: string; at: number };
@@ -11,7 +12,7 @@
   let sessions = $state<Prompt[]>([]);
   let q = $state('');
   let active = $state(0);
-  const name = $derived(root.split('/').pop() || root);
+  const name = $derived(base(root));
   const shown = $derived(children.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase())));
 
   const ago = (t: number) => {
@@ -48,7 +49,7 @@
         {/if}
         <span class="grow clip">{c.name}</span>
         <span class="dim small">{ago(c.at)}</span>
-        <span class="dim small key">{i < 9 ? `⌘${i + 1}` : ''}</span>
+        <span class="dim small key">{i < 9 ? keyOf(`tab_${i + 1}`) : ''}</span>
       </button>
     {:else}
       <p class="dim pad">{children.length ? 'No project by that name.' : 'Looking…'}</p>

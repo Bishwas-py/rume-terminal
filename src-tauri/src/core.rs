@@ -1,3 +1,4 @@
+use crate::os::{is_abs, slash, Slash};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -95,6 +96,8 @@ pub fn parse_history(jsonl: &str) -> (Vec<RecentFolder>, Vec<Prompt>) {
     for line in jsonl.lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let (Some(text), Some(folder)) = (v["display"].as_str(), v["project"].as_str()) else { continue };
+        let folder = slash(folder);
+        let folder = folder.as_str();
         let text = one_line(text);
         if text.is_empty() || text.starts_with('/') {
             continue;
@@ -175,33 +178,34 @@ fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
 
 const USUAL_ROOTS: &[&str] = &[
     "Projects", "projects", "Developer", "developer", "dev", "Dev", "code", "Code", "src", "repos", "Repos", "git", "GitHub",
-    "workspace", "Workspace", "work", "Work", "Sites", "Documents/GitHub", "Documents/Projects", "Documents/Code", "go/src",
+    "workspace", "Workspace", "work", "Work", "Sites", "Documents/GitHub", "Documents/Projects", "Documents/Code", "go/src", "source/repos",
 ];
 
 pub fn common_roots(home: &Path) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     USUAL_ROOTS.iter().map(|n| home.join(n)).filter(|p| is_root(p, home))
-        .filter(|p| std::fs::metadata(p).is_ok_and(|m| seen.insert(std::os::unix::fs::MetadataExt::ino(&m)))).collect()
+        .filter(|p| crate::os::file_key(p).is_some_and(|id| seen.insert(id))).collect()
 }
 
 pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Child> {
     let mut seen = std::collections::HashSet::new();
     let child = |p: PathBuf| Child {
         name: p.file_name().unwrap_or_default().to_string_lossy().into(),
-        icon: find_icon(&p).map(|i| i.to_string_lossy().into()),
+        icon: find_icon(&p).map(|i| i.slash()),
         at: mtime(&p),
-        path: p.to_string_lossy().into(),
+        path: p.slash(),
     };
     let found = roots.iter().flat_map(|r| subdirs(r).filter(|p| is_project(p)));
     let known = known.iter().map(PathBuf::from).filter(|p| p.is_dir());
     found.chain(known).filter(|p| seen.insert(p.clone())).map(child).collect()
 }
 
-pub fn first_folders(events: &[Event], home: &Path, limit: usize) -> Vec<String> {
+pub fn first_folders(events: &[Event], chats: &[(String, u64)], home: &Path, limit: usize) -> Vec<String> {
     let mut latest: HashMap<&str, u64> = HashMap::new();
-    for e in events.iter().filter(|e| !e.folder.is_empty()) {
-        let at = latest.entry(e.folder.as_str()).or_default();
-        *at = (*at).max(e.at);
+    let worked = events.iter().map(|e| (e.folder.as_str(), e.at)).chain(chats.iter().map(|(f, at)| (f.as_str(), *at)));
+    for (folder, at) in worked.filter(|(f, _)| !f.is_empty()) {
+        let last = latest.entry(folder).or_default();
+        *last = (*last).max(at);
     }
     let mut found: Vec<(&str, u64)> = latest.into_iter()
         .filter(|(f, _)| { let p = Path::new(f); p != home && p.is_dir() && is_project(p) && !is_root(p, home) })
@@ -298,12 +302,12 @@ pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Eve
             last_at = *at;
         }
         for seg in cmd.split("&&").flat_map(|s| s.split(';')).map(str::trim).filter(|s| !s.is_empty()) {
-            if seg != "cd" && !seg.starts_with("cd ") {
-                let folder = cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(arg) = ["cd", "Set-Location", "sl"].iter().find_map(|c| if seg == *c { Some("") } else { seg.strip_prefix(&format!("{c} ")) }) else {
+                let folder = cwd.as_ref().map(|p| p.slash()).unwrap_or_default();
                 out.push(Event { at: *at, folder, cmd: Some(seg.to_string()) });
                 continue;
-            }
-            let t = seg[2..].trim().trim_matches(|c| c == '"' || c == '\'').trim_end_matches('/');
+            };
+            let t = arg.trim().trim_matches(|c| c == '"' || c == '\'').trim_end_matches(['/', '\\']);
             let by_name = || {
                 let name = Path::new(t).file_name();
                 known.iter().find(|k| name.is_some() && k.file_name() == name).cloned()
@@ -311,7 +315,8 @@ pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Eve
             let next = match t {
                 "" => Some(home.to_path_buf()),
                 "-" => prev.clone(),
-                t if t == "~" || t.starts_with("~/") || t.starts_with('/') => Some(expand(t, home)),
+                t if t == "~" || t.starts_with("~/") => Some(expand(t, home)),
+                t if is_abs(t) => Some(PathBuf::from(slash(t))),
                 t => cwd.iter().chain([&home.to_path_buf()]).map(|c| normalize(&c.join(t))).find(|p| p.is_dir()).or_else(by_name),
             };
             prev = cwd.take();
@@ -412,7 +417,7 @@ pub fn project_id(dir: &Path) -> Option<String> {
         .filter(|s| !s.is_empty() && !s.ends_with(':'))
 }
 
-const SKIP_WALK: &[&str] = &["Library", "node_modules", "target", "Applications", "vendor", "dist", "build", "Pictures", "Music", "Movies"];
+const SKIP_WALK: &[&str] = &["Library", "AppData", "node_modules", "target", "Applications", "vendor", "dist", "build", "Pictures", "Music", "Movies"];
 
 // ponytail: walks four levels under home for a folder of the same name; a deeper reorganization falls back to "find it".
 pub fn find_moved(old: &Path, id: Option<&str>, home: &Path, taken: &[String]) -> Option<PathBuf> {
@@ -452,9 +457,8 @@ pub fn nearest_dir(p: &Path) -> PathBuf {
     p.ancestors().find(|a| a.is_dir()).unwrap_or(Path::new("/")).to_path_buf()
 }
 
-pub fn pick_git(exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
-        .iter().map(PathBuf::from).find(|p| exists(p))
+pub fn pick_git(candidates: &[PathBuf], exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    candidates.iter().find(|p| exists(p)).cloned()
 }
 
 pub fn peek_text(bytes: &[u8], max_lines: usize) -> Option<String> {
@@ -659,9 +663,10 @@ pub fn printed_paths(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in clean.split(|c: char| c.is_whitespace() || "`'\"()[]<>,".contains(c)) {
         let word = word.trim_end_matches(['.', ':', ';', '!', '?']);
-        if !(word.starts_with('/') || word.starts_with("~/")) {
+        if !(is_abs(word) || word.starts_with("~/")) {
             continue;
         }
+        let word = &slash(word);
         let last = word.rsplit('/').next().unwrap_or("");
         let ext = last.rsplit_once('.').map(|(stem, ext)| (stem, ext));
         if !matches!(ext, Some((stem, ext)) if !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())) {
@@ -678,7 +683,7 @@ pub fn shared_parents<S: AsRef<str>>(paths: &[S]) -> Vec<String> {
     let mut count: Vec<(String, usize)> = Vec::new();
     for p in paths {
         let Some(parent) = Path::new(p.as_ref()).parent() else { continue };
-        let parent = parent.to_string_lossy().into_owned();
+        let parent = parent.slash();
         match count.iter_mut().find(|(f, _)| *f == parent) {
             Some(c) => c.1 += 1,
             None => count.push((parent, 1)),
@@ -861,7 +866,7 @@ fn worth(c: &str, folder: &str) -> bool {
     let first = c.split_whitespace().next().unwrap_or("");
     let elsewhere = |w: &str| {
         let w = w.trim_matches(|ch| ch == '"' || ch == '\'');
-        w.starts_with("~/") || (w.starts_with('/') && !w.starts_with(&format!("{folder}/")))
+        w.starts_with("~/") || (is_abs(w) && !w.starts_with(&format!("{folder}/")))
     };
     !NOISE.contains(&c)
         && c.len() <= 100
@@ -996,7 +1001,7 @@ pub fn parse_ps(text: &str) -> Vec<Proc> {
     text.lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
-            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?, etime_secs(it.next()?)?);
+            let (pid, ppid, tpgid, secs) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse::<i64>().ok()?.max(0) as u32, etime_secs(it.next()?)?);
             let cmd = it.collect::<Vec<_>>().join(" ");
             (!cmd.is_empty()).then_some(Proc { pid, ppid, tpgid, secs, cmd })
         })
@@ -1030,25 +1035,13 @@ pub fn parse_lsof_files(text: &str) -> HashMap<u32, String> {
         .collect()
 }
 
-pub fn parse_lsof_ports(text: &str) -> HashMap<u32, Vec<u16>> {
-    lsof_records(text)
-        .into_iter()
-        .filter_map(|(pid, f)| {
-            let mut ports: Vec<u16> = f.iter().filter(|&&(t, _)| t == 'n').filter_map(|&(_, v)| v.rsplit(':').next()?.parse().ok()).collect();
-            ports.sort();
-            ports.dedup();
-            (!ports.is_empty()).then_some((pid, ports))
-        })
-        .collect()
-}
-
 pub fn prog(cmd: &str) -> &str {
     let mut it = cmd.split_whitespace();
     let first = it.next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('-');
     if first == "node" { it.next().and_then(|s| s.rsplit('/').next()).unwrap_or(first) } else { first }
 }
 
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "fish"];
+pub(crate) const SHELLS: &[&str] =&["sh", "bash", "zsh", "dash", "fish"];
 const INTERPRETERS: &[&str] = &["python", "node", "bun", "deno", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "fish"];
 
 pub fn run_name(cmd: &str) -> String {
@@ -1092,7 +1085,8 @@ pub fn ai_name(reply: &str) -> Option<String> {
     let line = reply.trim().lines().next()?.trim();
     let line = line.split_once(':').map_or(line, |(_, rest)| rest);
     let name = line.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    (!name.is_empty() && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
+    let generic = ["program", "process", "command", "terminal", "shell", "unknown"].contains(&name.as_str());
+    (!name.is_empty() && !generic && name.split_whitespace().count() <= 4 && name.chars().count() <= 28).then_some(name)
 }
 
 pub fn masked(cmd: &str) -> String {
@@ -1144,13 +1138,12 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
     let mut out = Vec::new();
     for (shell, tab) in shells {
         for top in kids.get(shell).into_iter().flatten() {
-            let name = prog(&top.cmd);
-            if !crate::harness::is_agent(name) {
-                if !SHELLS.contains(&name) {
+            let Some(name) = crate::harness::of_cmd(&top.cmd).map(|h| h.bin) else {
+                if !SHELLS.contains(&prog(&top.cmd)) {
                     out.push(task(top, None, tab, ""));
                 }
                 continue;
-            }
+            };
             let mut stack: Vec<&Proc> = kids.get(&top.pid).into_iter().flatten().copied().collect();
             while let Some(p) = stack.pop() {
                 match stdout.get(&p.pid) {
@@ -1181,8 +1174,8 @@ pub fn task_items(events: &[Event]) -> Vec<Item> {
 }
 
 pub fn find_bin(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    dirs.iter().map(|d| d.join(name)).find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    let names = crate::os::exe_names(name);
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| crate::os::runnable(p))
 }
 
 pub fn short_error(h: &str, stderr: &str) -> String {
@@ -1292,7 +1285,7 @@ pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -
     if let Some(l) = log_tail.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
         return l.chars().take(160).collect();
     }
-    lsof.lines().filter_map(|l| l.strip_prefix('n')).filter(|p| p.starts_with('/') && !p.starts_with("/dev") && is_dir(p)).last()
+    lsof.lines().filter_map(|l| l.strip_prefix('n')).filter(|p| (p.starts_with('/') || p.get(1..3) == Some(":/")) && !p.starts_with("/dev") && is_dir(p)).last()
         .map(|p| format!("in {}", if p == home { "~".into() } else { p.strip_prefix(&format!("{home}/")).map_or(p.to_string(), |r| format!("~/{r}")) }))
         .unwrap_or_default()
 }
@@ -1309,6 +1302,7 @@ mod tests {
         assert_eq!(live_line("", "p12\nn/u\nn/dev/null\nn/u/Library/Caches/x.db\nn/u/Library/Caches", "/u", dir), "in ~/Library/Caches");
         assert_eq!(live_line("", "p12\nn/dev/null", "/u", dir), "");
         assert_eq!(live_line("", "n/u2", "/u", |_| true), "in /u2");
+        assert_eq!(live_line("", "nC:/Users/me/proj", "C:/Users/me", |_| true), "in ~/proj");
         assert_eq!(live_line(&"y".repeat(500), "", "/u", dir).chars().count(), 160);
     }
 
@@ -1487,13 +1481,15 @@ mod tests {
         assert_eq!(nearest_dir(&d), d);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn real_git_only_never_the_stub() {
         let has = |list: &'static [&'static str]| move |p: &Path| list.iter().any(|x| Path::new(x) == p);
-        assert_eq!(pick_git(has(&["/usr/bin/git"])), None);
-        assert_eq!(pick_git(has(&["/usr/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git"])), Some(PathBuf::from("/Library/Developer/CommandLineTools/usr/bin/git")));
-        assert_eq!(pick_git(has(&["/opt/homebrew/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git"])), Some(PathBuf::from("/opt/homebrew/bin/git")));
-        assert_eq!(pick_git(has(&["/Applications/Xcode.app/Contents/Developer/usr/bin/git"])), Some(PathBuf::from("/Applications/Xcode.app/Contents/Developer/usr/bin/git")));
+        let pick = |list| pick_git(&crate::os::git_candidates(), has(list));
+        assert_eq!(pick(&["/usr/bin/git"]), None);
+        assert_eq!(pick(&["/usr/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git"]), Some(PathBuf::from("/Library/Developer/CommandLineTools/usr/bin/git")));
+        assert_eq!(pick(&["/opt/homebrew/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git"]), Some(PathBuf::from("/opt/homebrew/bin/git")));
+        assert_eq!(pick(&["/Applications/Xcode.app/Contents/Developer/usr/bin/git"]), Some(PathBuf::from("/Applications/Xcode.app/Contents/Developer/usr/bin/git")));
     }
 
     #[test]
@@ -1511,10 +1507,10 @@ not json at all
     fn history_gives_folders_newest_first_with_last_real_prompt() {
         let (folders, _) = parse_history(HISTORY);
         assert_eq!(folders.len(), 2);
-        assert_eq!(folders[0].path, "/p/pact-racers");
+        assert_eq!(folders[0].path, crate::os::slash("/p/pact-racers"));
         assert_eq!(folders[0].last, "add multiplayer sync");
         assert_eq!(folders[0].at, 4000);
-        assert_eq!(folders[1].path, "/p/site");
+        assert_eq!(folders[1].path, crate::os::slash("/p/site"));
         assert_eq!(folders[1].last, "fix the favicon please");
     }
 
@@ -1671,7 +1667,7 @@ not json at all
             &home,
             &known,
         );
-        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let s = |p: &Path| crate::os::slash(p.to_string_lossy().trim_start_matches(r"\\?\"));
         let got: Vec<(String, &str)> = e.iter().map(|e| (e.folder.clone(), e.cmd.as_deref().unwrap())).collect();
         assert_eq!(
             got,
@@ -1692,7 +1688,7 @@ not json at all
         let d = tempfile::tempdir().unwrap();
         let a = d.path().to_string_lossy().into_owned();
         let e = replay(&[(1, format!("cd {a}")), (2, "make".into()), (2 + 3_600_000, "make".into())], Path::new("/u"), &[]);
-        assert_eq!(e[0].folder, a);
+        assert_eq!(e[0].folder, crate::os::slash(&a));
         assert_eq!(e[1].folder, "");
     }
 
@@ -1736,6 +1732,7 @@ not json at all
         assert!(items.iter().all(|i| i.kind == "task" && i.sub == name_of(&i.folder)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn programs_are_found_in_install_folders_without_rc_files() {
         let root = std::env::temp_dir().join(format!("rume-bin-{}", std::process::id()));
@@ -1789,6 +1786,8 @@ not json at all
         assert_eq!(ai_name("Name: db migration").as_deref(), Some("db migration"));
         assert_eq!(ai_name("This process appears to be a long running web server for the app"), None);
         assert_eq!(ai_name(""), None);
+        assert_eq!(ai_name("Program"), None);
+        assert_eq!(ai_name("process."), None);
     }
 
     #[test]
@@ -1812,8 +1811,6 @@ not json at all
     fn lsof_gives_file_stdout_and_listening_ports() {
         let files = "p10\nf1\ntREG\nn/tmp/t/a.output\np11\nf1\ntPIPE\nn->0x1\n";
         assert_eq!(parse_lsof_files(files), HashMap::from([(10, "/tmp/t/a.output".to_string())]));
-        let ports = "p20\nf21\nn*:5173\np21\nf9\nn127.0.0.1:3000\nf10\nn[::1]:3000\n";
-        assert_eq!(parse_lsof_ports(ports), HashMap::from([(20, vec![5173]), (21, vec![3000])]));
     }
 
     #[test]
@@ -1835,6 +1832,19 @@ not json at all
             Task { pid: 5, cmd: "npm run dev".into(), name: "npm run dev".into(), secs: 60, ports: vec![5173], log: Some("/t/a.output".into()), tab: "tab1".into(), by: "claude".into() },
             Task { pid: 11, cmd: "python3 serve.py".into(), name: "serve.py".into(), secs: 60, ports: vec![], log: None, tab: "tab2".into(), by: String::new() },
         ]);
+    }
+
+    #[test]
+    fn an_agent_installed_with_npm_is_an_agent_not_a_task() {
+        let p = |pid, ppid, cmd: &str| Proc { pid, ppid, tpgid: 0, secs: 60, cmd: cmd.into() };
+        let procs = vec![
+            p(1, 0, "bash --rcfile x"),
+            p(2, 1, "C:/nodejs/node C:/Users/me/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/cli.js"),
+            p(3, 2, "npm run dev"),
+        ];
+        let files = HashMap::from([(3, "C:/t/a.output".to_string())]);
+        let t = find_tasks(&procs, &[(1, "tab1".to_string())], &files, &HashMap::new());
+        assert_eq!(t.iter().map(|t| (t.pid, t.by.as_str())).collect::<Vec<_>>(), vec![(3, "claude")]);
     }
 
     #[test]
@@ -1911,13 +1921,13 @@ not json at all
     #[test]
     fn printed_paths_come_out_of_terminal_text() {
         let out = "\x1b[34m/private/tmp/s/tiny.png\x1b[0m\r\nsaved to `~/Desktop/cut.webp`. and (/a/b/notes.md), not /usr/bin or 3/4";
-        assert_eq!(printed_paths(out), vec!["/private/tmp/s/tiny.png", "~/Desktop/cut.webp", "/a/b/notes.md"]);
+        assert_eq!(printed_paths(out), ["/private/tmp/s/tiny.png", "~/Desktop/cut.webp", "/a/b/notes.md"].map(crate::os::slash));
     }
 
     #[test]
     fn shared_parents_of_recent_projects_are_root_candidates() {
         let recent = ["/u/code/a", "/u/work/x", "/u/code/b", "/u/code/c", "/u/work/y", "/u/notes"];
-        assert_eq!(shared_parents(&recent), vec!["/u/code", "/u/work"]);
+        assert_eq!(shared_parents(&recent), ["/u/code", "/u/work"].map(crate::os::slash));
         assert!(shared_parents(&["/u/one/a", "/u/two/b"]).is_empty());
     }
 
@@ -2010,9 +2020,20 @@ not json at all
         let ev = |at: u64, f: &Path| Event { at, folder: f.to_string_lossy().into(), cmd: Some("ls".into()) };
         let events = vec![ev(1, &a), ev(5, &b), ev(9, &loose), ev(7, &h.join("Desktop")), ev(3, &c), ev(8, h), ev(6, &a)];
         let s = |p: &Path| p.to_string_lossy().into_owned();
-        assert_eq!(first_folders(&events, h, 3), vec![s(&a), s(&b), s(&c)]);
-        assert_eq!(first_folders(&events, h, 1), vec![s(&a)]);
-        assert!(first_folders(&[], h, 3).is_empty());
+        assert_eq!(first_folders(&events, &[], h, 3), vec![s(&a), s(&b), s(&c)]);
+        assert_eq!(first_folders(&events, &[], h, 1), vec![s(&a)]);
+        assert!(first_folders(&[], &[], h, 3).is_empty());
+    }
+
+    #[test]
+    fn first_folders_come_from_agent_chats_when_the_shell_history_has_no_cd() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        let (a, b) = (h.join("code/a"), h.join("Downloads/b"));
+        for p in [&a, &b] { project(p); }
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let chats = vec![(s(&a), 2), (s(&b), 9), (s(h), 5)];
+        assert_eq!(first_folders(&[], &chats, h, 3), vec![s(&b), s(&a)]);
     }
 
     #[test]
