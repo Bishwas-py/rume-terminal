@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'bun:test';
-import { base, caps, isAbs, isKeyLabel, keyFor, keyLabel, rightClick, slash, tilde, within } from './platform';
+import { base, caps, inField, isAbs, isKeyLabel, keyFor, keyLabel, rightClick, slash, tilde, within } from './platform';
 
 test('mac labels use glyphs in the usual modifier order, windows keeps the words', () => {
   expect(keyLabel(false, 'CmdOrCtrl+Shift+O')).toBe('⇧⌘O');
@@ -65,4 +65,12 @@ test('paths read the same with either slash', () => {
   expect(within('C:/Users/me/kitchen', 'C:/Users/me/kit')).toBe(false);
   expect(tilde('C:/Users/me', 'C:/Users/me/kit')).toBe('~/kit');
   expect(tilde('/Users/me', '/Users/meg/x')).toBe('/Users/meg/x');
+});
+
+test('the notes box, fields and inputs take their own paste, the terminal does not', () => {
+  const el = (matches: string) => ({ closest: (sel: string) => (sel.split(', ').includes(matches) ? {} : null) });
+  expect(inField(el('[contenteditable="true"]'))).toBe(true);
+  expect(inField(el('input'))).toBe(true);
+  expect(inField(el('.xterm-helper-textarea'))).toBe(false);
+  expect(inField(null)).toBe(false);
 });

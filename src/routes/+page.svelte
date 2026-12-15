@@ -20,7 +20,7 @@
   import { seenLinks } from '$lib/shape';
   import { base, caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, within } from '$lib/os.svelte';
   import { copyText, pasteText } from '$lib/copy.svelte';
-  import { rightClick } from '$lib/platform';
+  import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
   import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
@@ -1216,7 +1216,7 @@
 
   function keys(e: KeyboardEvent) {
     if (link && !e.defaultPrevented && handoffKey(e)) return;
-    const field = (e.target as HTMLElement)?.closest?.('input, textarea:not(.xterm-helper-textarea)');
+    const field = inField(e.target);
     if (e.metaKey && !e.altKey && !e.ctrlKey && !field && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       stepFolder(e.key === 'ArrowUp' ? -1 : 1);
@@ -1278,7 +1278,7 @@
     document.documentElement.addEventListener('mouseleave', hide);
     const noWebMenu = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
-      if (!t.closest?.('input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]')) e.preventDefault();
+      if (!inField(t)) e.preventDefault();
       const act = t.closest?.('.xterm') && rightClick(os.pc, !!terms[sid]?.selection());
       if (!act) return;
       menuAction(act);
@@ -1287,7 +1287,7 @@
     addEventListener('contextmenu', noWebMenu);
     const shortcut = (e: KeyboardEvent) => {
       const id = keyFor(e);
-      const field = (e.target as HTMLElement)?.closest?.('input, textarea:not(.xterm-helper-textarea)');
+      const field = inField(e.target);
       if (!id || ((id === 'copy' || id === 'paste') && field) || (id === 'copy' && !terms[sid]?.selection())) return;
       e.preventDefault();
       e.stopPropagation();
