@@ -500,11 +500,11 @@ pub const GIT_HELP: (&str, &str) = if WINDOWS {
     ("Apple's free developer tools add it", "Install developer tools")
 };
 
-// Mica only tints with the wallpaper, and Acrylic turns solid grey where Windows saves on effects.
-// Blur with a clear tint shows the windows behind, like the Mac; Rume's own colours sit on top.
+// Mica only tints with the wallpaper. Acrylic is Windows 11's own frosted glass, like the Mac's; the older Blur
+// composes over black on current Windows 11 with a real GPU. Rume's own colours sit on top.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn backdrop(see_through: u8) -> tauri::window::Effect {
-    if see_through > 0 { tauri::window::Effect::Blur } else { tauri::window::Effect::Mica }
+    if see_through > 0 { tauri::window::Effect::Acrylic } else { tauri::window::Effect::Mica }
 }
 
 #[cfg(windows)]
@@ -806,7 +806,7 @@ I    1260    1259    1259       2000  cons5     197608 07:04:06 /usr/bin/sh";
     #[test]
     fn a_see_through_windows_window_blurs_what_is_behind_it() {
         use tauri::window::Effect;
-        assert!(matches!(backdrop(15), Effect::Blur));
+        assert!(matches!(backdrop(15), Effect::Acrylic));
         assert!(matches!(backdrop(0), Effect::Mica));
     }
 
