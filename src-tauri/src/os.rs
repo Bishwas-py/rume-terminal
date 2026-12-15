@@ -622,7 +622,7 @@ pub fn accel_on(win: bool, accel: &str) -> String {
 }
 
 // Shortcuts that keep plain Ctrl plus their letter on a PC, giving up that key in the shell.
-const WIN_PLAIN: &[&str] = &["search", "new_tab", "close_tab", "copy", "paste"];
+const WIN_PLAIN: &[&str] = &["search", "new_tab", "close_tab", "copy", "paste", "quit"];
 
 pub fn keys_on(win: bool) -> Vec<(String, String, String)> {
     let tabs = (1..=9).map(|n| (format!("tab_{n}"), format!("Tab {n}"), format!("CmdOrCtrl+{n}")));
@@ -756,6 +756,13 @@ I    1260    1259    1259       2000  cons5     197608 07:04:06 /usr/bin/sh";
         assert_eq!(accel(true, "copy"), "Ctrl+C");
         assert_eq!(accel(true, "paste"), "Ctrl+V");
         assert_eq!(accel(false, "copy"), "CmdOrCtrl+C");
+    }
+
+    #[test]
+    fn ctrl_q_quits_on_windows() {
+        let accel = |win: bool| keys_on(win).into_iter().find(|k| k.0 == "quit").unwrap().2;
+        assert_eq!(accel(true), "Ctrl+Q");
+        assert_eq!(accel(false), "CmdOrCtrl+Q");
     }
 
     #[test]
