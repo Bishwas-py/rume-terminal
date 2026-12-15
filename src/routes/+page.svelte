@@ -915,17 +915,16 @@
     else root.removeProperty('--term-font');
     window.dispatchEvent(new Event('rume-theme'));
   }
-  let minZoom = 0;
   function setSettings(s: Settings) {
+    const before = settings.panel_size;
     settings = {
       ...s,
       see_through: Math.min(60, Math.max(0, Math.round(+s.see_through || 0))),
       font_size: s.font_size ? textSize(+s.font_size) : 0,
       panel_size: s.panel_size && +s.panel_size !== 100 ? Math.min(200, Math.max(50, Math.round(+s.panel_size))) : 0,
     };
-    const z = (settings.panel_size || 100) / 100;
-    if (z !== minZoom) {
-      minZoom = z;
+    if (settings.panel_size !== before) {
+      const z = (settings.panel_size || 100) / 100;
       getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
     }
     paint();
