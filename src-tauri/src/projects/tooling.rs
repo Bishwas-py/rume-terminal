@@ -93,19 +93,19 @@ mod tests {
 
     #[test]
     fn each_project_names_its_own_tools() {
-        let web = dir_with("tools-web", &[("package.json", r#"{"scripts":{"dev":"vite","build":"vite build","check":"svelte-check"}}"#), ("bun.lock", "")]);
-        let t = project_tools(&web);
+        let web = dir_with(&[("package.json", r#"{"scripts":{"dev":"vite","build":"vite build","check":"svelte-check"}}"#), ("bun.lock", "")]);
+        let t = project_tools(web.path());
         assert_eq!(t.get("run").map(String::as_str), Some("bun run dev"));
         assert_eq!(t.get("build").map(String::as_str), Some("bun run build"));
         assert_eq!(t.get("lint").map(String::as_str), Some("bun run check"));
         assert_eq!(t.get("install").map(String::as_str), Some("bun install"));
         assert_eq!(t.get("test"), None);
-        let go = dir_with("tools-go", &[("go.mod", "module x"), ("Makefile", "test:\n\tgo test -race ./...\n")]);
-        let t = project_tools(&go);
+        let go = dir_with(&[("go.mod", "module x"), ("Makefile", "test:\n\tgo test -race ./...\n")]);
+        let t = project_tools(go.path());
         assert_eq!(t.get("run").map(String::as_str), Some("go run ."));
         assert_eq!(t.get("test").map(String::as_str), Some("go test ./..."));
-        let made = dir_with("tools-make", &[("Makefile", "run:\n\t./serve\nbuild:\n\tcc x.c\n")]);
-        assert_eq!(project_tools(&made).get("run").map(String::as_str), Some("make run"));
+        let made = dir_with(&[("Makefile", "run:\n\t./serve\nbuild:\n\tcc x.c\n")]);
+        assert_eq!(project_tools(made.path()).get("run").map(String::as_str), Some("make run"));
     }
 
     #[test]

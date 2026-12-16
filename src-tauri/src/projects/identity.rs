@@ -91,45 +91,46 @@ mod tests {
 
     #[test]
     fn describe_prefers_package_description() {
-        let d = dir_with("desc-pkg", &[("package.json", r#"{"description":"A tiny notes app."}"#), ("README.md", "Something else entirely.")]);
-        assert_eq!(describe(&d), "a tiny notes app");
+        let d = dir_with(&[("package.json", r#"{"description":"A tiny notes app."}"#), ("README.md", "Something else entirely.")]);
+        assert_eq!(describe(d.path()), "a tiny notes app");
     }
 
     #[test]
     fn describe_reads_cargo_and_pyproject() {
-        let c = dir_with("desc-cargo", &[("Cargo.toml", "[package]\nname = \"beta-tool\"\ndescription = \"fast log viewer\"\n")]);
-        assert_eq!(describe(&c), "fast log viewer");
-        let p = dir_with("desc-py", &[("pyproject.toml", "[project]\nname = \"gamma\"\ndescription = \"fast log viewer\"\n")]);
-        assert_eq!(describe(&p), "fast log viewer");
+        let c = dir_with(&[("Cargo.toml", "[package]\nname = \"beta-tool\"\ndescription = \"fast log viewer\"\n")]);
+        assert_eq!(describe(c.path()), "fast log viewer");
+        let p = dir_with(&[("pyproject.toml", "[project]\nname = \"gamma\"\ndescription = \"fast log viewer\"\n")]);
+        assert_eq!(describe(p.path()), "fast log viewer");
     }
 
     #[test]
     fn describe_skips_readme_headings_badges_and_html() {
-        let d = dir_with("desc-readme", &[("README.md", "# alpha\n[![ci](x)](y)\n<p align=center>\n\nA budget tracker for teams. It syncs.")]);
-        assert_eq!(describe(&d), "a budget tracker for teams");
+        let d = dir_with(&[("README.md", "# alpha\n[![ci](x)](y)\n<p align=center>\n\nA budget tracker for teams. It syncs.")]);
+        assert_eq!(describe(d.path()), "a budget tracker for teams");
     }
 
     #[test]
     fn readme_skips_code_and_underlined_titles() {
-        let d = dir_with("readme-fence", &[("README.md", "```sh\nnpm install orbit\n```\nOrbit\n=====\n\nA tiny space game.\n")]);
-        assert_eq!(describe(&d), "a tiny space game");
+        let d = dir_with(&[("README.md", "```sh\nnpm install orbit\n```\nOrbit\n=====\n\nA tiny space game.\n")]);
+        assert_eq!(describe(d.path()), "a tiny space game");
     }
 
     #[test]
     fn project_id_from_remote_or_manifest() {
-        let g = dir_with("id-git", &[]);
+        let g = dir_with(&[]);
+        let g = g.path();
         fs::create_dir_all(g.join(".git")).unwrap();
         fs::write(g.join(".git/config"), "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:you/some-repo.git\n").unwrap();
-        assert_eq!(project_id(&g).as_deref(), Some("git@github.com:you/some-repo.git"));
-        assert_eq!(project_id(&dir_with("id-pkg", &[("package.json", r#"{"name":"alpha"}"#)])).as_deref(), Some("package.json:alpha"));
-        assert_eq!(project_id(&dir_with("id-go", &[("go.mod", "module example.com/beta-tool\n\ngo 1.22\n")])).as_deref(), Some("go.mod:example.com/beta-tool"));
-        assert_eq!(project_id(&dir_with("id-cargo", &[("Cargo.toml", "[package]\nname = \"gamma\"\n")])).as_deref(), Some("Cargo.toml:gamma"));
-        assert_eq!(project_id(&dir_with("id-none", &[])), None);
+        assert_eq!(project_id(g).as_deref(), Some("git@github.com:you/some-repo.git"));
+        assert_eq!(project_id(dir_with(&[("package.json", r#"{"name":"alpha"}"#)]).path()).as_deref(), Some("package.json:alpha"));
+        assert_eq!(project_id(dir_with(&[("go.mod", "module example.com/beta-tool\n\ngo 1.22\n")]).path()).as_deref(), Some("go.mod:example.com/beta-tool"));
+        assert_eq!(project_id(dir_with(&[("Cargo.toml", "[package]\nname = \"gamma\"\n")]).path()).as_deref(), Some("Cargo.toml:gamma"));
+        assert_eq!(project_id(dir_with(&[]).path()), None);
     }
 
     #[test]
     fn describe_is_empty_without_sources() {
-        assert_eq!(describe(&dir_with("desc-none", &[])), "");
+        assert_eq!(describe(dir_with(&[]).path()), "");
     }
 
     #[test]

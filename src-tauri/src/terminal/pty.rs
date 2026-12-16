@@ -284,8 +284,8 @@ mod tests {
     #[test]
     #[cfg(unix)] // runs the zsh hook
     fn shell_hook_reads_branch_without_git() {
-        let d = std::env::temp_dir().join(format!("rume-hook-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = crate::test_folders::dir_with(&[]);
+        let d = d.path();
         std::fs::create_dir_all(d.join("repo/.git")).unwrap();
         std::fs::create_dir_all(d.join("repo/src/deep")).unwrap();
         std::fs::write(d.join("repo/.git/HEAD"), "ref: refs/heads/feat/search\n").unwrap();

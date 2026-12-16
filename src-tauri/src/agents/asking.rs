@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn folder_context_shows_uncommitted_work_and_files() {
         let d = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| { os::command("git").args(args).current_dir(d.path()).output().unwrap(); };
+        let git = |args: &[&str]| crate::test_folders::git_at(d.path(), args);
         git(&["init", "-q", "-b", "main"]);
         git(&["remote", "add", "origin", "https://code.acme.test/acme/alpha.git"]);
         git(&["remote", "add", "mirror", "https://sam:secret123@git.example.com/alpha.git"]);

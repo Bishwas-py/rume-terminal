@@ -68,9 +68,10 @@ mod tests {
 
     #[test]
     fn missing_folder_opens_its_nearest_parent() {
-        let d = dir_with("nearest", &[]);
+        let d = dir_with(&[]);
+        let d = d.path();
         assert_eq!(nearest_dir(&d.join("gone/deeper")), d);
-        assert_eq!(nearest_dir(&d), d);
+        assert_eq!(nearest_dir(d), d);
     }
 
     #[test]

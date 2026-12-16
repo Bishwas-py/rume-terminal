@@ -105,7 +105,8 @@ mod tests {
 
     #[test]
     fn moved_project_is_found_by_name_and_confirmed_by_id() {
-        let home = dir_with("moved-home", &[]);
+        let home = dir_with(&[]);
+        let home = home.path();
         let mk = |rel: &str, pkg: &str| {
             let p = home.join(rel);
             fs::create_dir_all(&p).unwrap();
@@ -116,21 +117,21 @@ mod tests {
         mk("Projects/orbit-game copy", "orbit");
         mk("node_modules/orbit-game", "orbit");
         let old = home.join("Desktop/orbit-game");
-        assert_eq!(find_moved(&old, Some("package.json:orbit"), &home, &[]), Some(new.clone()));
-        assert_eq!(find_moved(&old, None, &home, &[]), Some(new.clone()));
-        assert_eq!(find_moved(&old, Some("package.json:other"), &home, &[]), None);
-        assert_eq!(find_moved(&old, None, &home, &[new.to_string_lossy().into_owned()]), None, "already pinned elsewhere");
-        assert_eq!(find_moved(Path::new("/Volumes/Gone/orbit-game"), None, &home, &[]), None, "a pin off home stays put");
+        assert_eq!(find_moved(&old, Some("package.json:orbit"), home, &[]), Some(new.clone()));
+        assert_eq!(find_moved(&old, None, home, &[]), Some(new.clone()));
+        assert_eq!(find_moved(&old, Some("package.json:other"), home, &[]), None);
+        assert_eq!(find_moved(&old, None, home, &[new.to_string_lossy().into_owned()]), None, "already pinned elsewhere");
+        assert_eq!(find_moved(Path::new("/Volumes/Gone/orbit-game"), None, home, &[]), None, "a pin off home stays put");
         mk("Pictures/orbit-game", "orbit");
-        assert_eq!(find_moved(&old, None, &home, &[]), Some(new.clone()), "media folders are never walked");
+        assert_eq!(find_moved(&old, None, home, &[]), Some(new.clone()), "media folders are never walked");
         mk("Archive/orbit-game", "orbit");
-        assert_eq!(find_moved(&old, Some("package.json:orbit"), &home, &[]), None);
+        assert_eq!(find_moved(&old, Some("package.json:orbit"), home, &[]), None);
     }
 
     #[test]
     fn folders_that_move_or_vanish_are_noticed() {
-        let d = std::env::temp_dir().join(format!("rume-moves-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let d = dir_with(&[]);
+        let d = d.path();
         for n in ["a", "b", "c"] {
             std::fs::create_dir_all(d.join(n)).unwrap();
         }
@@ -142,7 +143,5 @@ mod tests {
         let mut moves = folder_moves(&all);
         moves.sort();
         assert_eq!(moves, vec![(s("a"), Some(s("a2"))), (s("b"), None)]);
-        let _ = std::fs::remove_dir_all(&d);
     }
-
 }

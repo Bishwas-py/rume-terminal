@@ -64,7 +64,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn programs_are_found_in_install_folders_without_rc_files() {
-        let root = std::env::temp_dir().join(format!("rume-bin-{}", std::process::id()));
+        let root = crate::test_folders::dir_with(&[]);
+        let root = root.path();
         let (a, b) = (root.join("a"), root.join("b"));
         fs::create_dir_all(&a).unwrap();
         fs::create_dir_all(&b).unwrap();
@@ -74,7 +75,6 @@ mod tests {
         fs::set_permissions(b.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(find_bin("claude", &[a.clone(), b.clone()]), Some(b.join("claude")));
         assert_eq!(find_bin("codex", &[a, b]), None);
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
