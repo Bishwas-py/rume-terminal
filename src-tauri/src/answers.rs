@@ -47,6 +47,10 @@ fn clip(s: &str, n: usize) -> String {
     if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
 }
 
+fn quote_clip(s: &str, n: usize) -> String {
+    format!("\"{}\"", clip(s, n))
+}
+
 fn ext(path: &str) -> String {
     path.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
@@ -66,6 +70,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
     prompts.sort_by_key(|p| Reverse(p.at));
     let cmd = |e: &Event| e.cmd.clone().unwrap_or_default();
     let line = |what: &str, folder: &str, at: u64| format!("{what} · {} · {}", name_of(folder), ago(k.now, at));
+    let files_said = |files: &[(String, u64, String)]| said(files.iter().take(5).map(|(f, at, folder)| line(f, folder, *at)).collect::<Vec<_>>().join("\n"), Some(&files.first()?.2));
     let lower = text.to_lowercase();
     match id {
         "q.last_command" => {
@@ -98,15 +103,15 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
         }
         "q.last_prompt" => {
             let p = prompts.first()?;
-            said(line(&format!("\"{}\"", clip(&p.text, 160)), &p.folder, p.at), Some(&p.folder))
+            said(line(&quote_clip(&p.text, 160), &p.folder, p.at), Some(&p.folder))
         }
         "q.prompts_today" => {
             let today: Vec<&&Prompt> = prompts.iter().filter(|p| p.at >= k.today).collect();
             if today.is_empty() {
                 let p = prompts.first()?;
-                return said(format!("nothing asked today yet. the last one was {}", line(&format!("\"{}\"", clip(&p.text, 120)), &p.folder, p.at)), Some(&p.folder));
+                return said(format!("nothing asked today yet. the last one was {}", line(&quote_clip(&p.text, 120), &p.folder, p.at)), Some(&p.folder));
             }
-            let list: Vec<String> = today.iter().take(6).map(|p| line(&format!("\"{}\"", clip(&p.text, 100)), &p.folder, p.at)).collect();
+            let list: Vec<String> = today.iter().take(6).map(|p| line(&quote_clip(&p.text, 100), &p.folder, p.at)).collect();
             said(format!("{} today, newest first:\n{}", today.len(), list.join("\n")), Some(&today[0].folder))
         }
         "q.recent_images" | "q.recent_files" => {
@@ -118,14 +123,12 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
                 .collect();
             found.sort_by_key(|f| Reverse(f.1));
             found.dedup_by(|a, b| a.0 == b.0);
-            let first = found.first()?.2.clone();
-            said(found.iter().take(5).map(|(f, at, folder)| format!("{f} · {} · {}", name_of(folder), ago(k.now, *at))).collect::<Vec<_>>().join("\n"), Some(&first))
+            files_said(&found)
         }
         "q.made_files" => {
             let mut made = k.made.clone();
             made.sort_by_key(|f| Reverse(f.1));
-            let first = made.first()?.2.clone();
-            said(made.iter().take(5).map(|(f, at, folder)| format!("{f} · {} · {}", name_of(folder), ago(k.now, *at))).collect::<Vec<_>>().join("\n"), Some(&first))
+            files_said(&made)
         }
         "q.last_folder" => {
             let (folder, at, what) = latest(k, None)?;
@@ -140,7 +143,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
         "q.folder_story" => {
             let folder = k.folders.iter().filter(|f| { let n = name_of(f).to_lowercase(); n.len() > 2 && lower.contains(&n) }).max_by_key(|f| name_of(f).len()).cloned()
                 .unwrap_or_else(|| k.here.clone());
-            let asks = prompts.iter().filter(|p| p.folder == folder).take(3).map(|p| format!("asked \"{}\" · {}", clip(&p.text, 90), ago(k.now, p.at)));
+            let asks = prompts.iter().filter(|p| p.folder == folder).take(3).map(|p| format!("asked {} · {}", quote_clip(&p.text, 90), ago(k.now, p.at)));
             let runs = cmds.iter().filter(|e| e.folder == folder).take(3).map(|e| format!("ran {} · {}", cmd(e), ago(k.now, e.at)));
             let lines: Vec<String> = asks.chain(runs).collect();
             if lines.is_empty() {
@@ -191,6 +194,12 @@ pub(crate) async fn answer_here(app: AppHandle, query: String, folder: String, t
 mod tests {
     use super::*;
     use crate::clock::{HOUR_MS as H, MINUTE_MS};
+
+    #[test]
+    fn a_quoted_prompt_is_clipped_inside_its_quotes() {
+        assert_eq!(quote_clip("fix the login page", 100), "\"fix the login page\"");
+        assert_eq!(quote_clip("fix the login page", 7), format!("\"{}\"", clip("fix the login page", 7)));
+    }
 
     #[test]
     fn a_tally_counts_each_item_most_first_and_breaks_ties_alphabetically() {
