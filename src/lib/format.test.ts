@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { expect, test } from 'bun:test';
-import { ago, bytes, droppedText, shellPath } from './format';
+import { activityText, ago, bytes, dayLabel, droppedText, duration, shellPath, singleQuoted, timeOfDay } from './format';
 
 test('a drop from another app types its paths, or else its link or text', () => {
   expect(droppedText(['/Users/sam/a.png', '/Users/sam/My Files'], 'https://x', 'x')).toBe('/Users/sam/a.png /Users/sam/My\\ Files ');
@@ -29,4 +29,35 @@ test('bytes reads as B, KB or MB', () => {
   expect(bytes(512)).toBe('512 B');
   expect(bytes(2048)).toBe('2 KB');
   expect(bytes(3 * 1048576 + 104858)).toBe('3.1 MB');
+});
+
+test('a duration shows its largest whole unit, and can stop at hours', () => {
+  expect(duration(59)).toBe('59s');
+  expect(duration(60)).toBe('1m');
+  expect(duration(3599)).toBe('59m');
+  expect(duration(3600)).toBe('1h');
+  expect(duration(86400)).toBe('1d');
+  expect(duration(86400, 'h')).toBe('24h');
+});
+
+test('log entries group by today, yesterday, then the date', () => {
+  const now = Date.UTC(2026, 11, 15, 10, 30);
+  expect(dayLabel(now - 60_000, now)).toBe('today');
+  expect(dayLabel(now - 86400000, now)).toBe('yesterday');
+  expect(dayLabel(now - 5 * 86400000, now)).toMatch(/10/);
+  expect(timeOfDay(now)).toMatch(/^\d\d:\d\d$/);
+});
+
+test('a folder says it waits on you, runs, or when it was last used', () => {
+  const now = Date.UTC(2026, 11, 15, 10, 30);
+  expect(activityText({ state: 'waiting', at: now }, now)).toBe('waiting on you');
+  expect(activityText({ state: 'running', at: now }, now)).toBe('running');
+  expect(activityText({ state: 'idle', at: now - 600_000 }, now)).toBe('10m ago');
+  expect(activityText({ at: 0 }, now)).toBe('');
+});
+
+test('a path goes to a shell as is when safe, else in single quotes', () => {
+  expect(singleQuoted('/Users/sam/code/alpha')).toBe('/Users/sam/code/alpha');
+  expect(singleQuoted('/Users/sam/My Files')).toBe("'/Users/sam/My Files'");
+  expect(singleQuoted("/tmp/it's")).toBe(`'/tmp/it'\\''s'`);
 });

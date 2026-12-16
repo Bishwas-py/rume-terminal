@@ -1,6 +1,6 @@
 //! Every difference between macOS and Windows lives here. Pure helpers take `win` so both sides stay testable on either machine.
 
-use crate::core::Proc;
+use crate::system::process::Proc;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ pub fn quoted(s: &str) -> String {
 
 pub fn sh_arg(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-+@:%=,".contains(c));
-    if plain { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+    if plain { s.to_string() } else { crate::shell_words::shell_quote(s) }
 }
 
 // Action bar commands. Windows runs them from Git Bash too, so only steps with no Git Bash equivalent go through PowerShell.
@@ -341,7 +341,7 @@ pub fn apps() -> Vec<String> {
     let mut out = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().map(|r| (r, 0)).collect();
     while let Some((dir, n)) = stack.pop() {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for e in crate::paths::dir_entries(&dir) {
             let name = e.file_name().to_string_lossy().into_owned();
             match name.strip_suffix(ext) {
                 Some(app) => out.push(app.to_string()),
@@ -384,7 +384,7 @@ pub fn procs() -> Vec<Proc> {
     // macOS keeps ps: it also gives each process its terminal's foreground group, which tells what runs in front of a tab
     #[cfg(unix)]
     if !WINDOWS {
-        return crate::core::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
+        return crate::system::process::parse_ps(&crate::system::process::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
     }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // Rume asks every second. One table kept between calls, and a process's command line read once, not on every call:
@@ -397,7 +397,7 @@ pub fn procs() -> Vec<Proc> {
     static PS: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
         Path::new(&shell()).ancestors().map(|a| a.join("usr/bin/ps.exe")).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
     });
-    let fixed = PS.as_deref().map_or_else(HashMap::new, |ps| msys_parents(&crate::stdout(&[ps, "-W"])));
+    let fixed = PS.as_deref().map_or_else(HashMap::new, |ps| msys_parents(&crate::system::process::stdout(&[ps, "-W"])));
     sys.processes().values().filter_map(|p| {
         let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };
@@ -417,7 +417,7 @@ pub fn at_prompt(master: &dyn portable_pty::MasterPty, shell: u32) -> bool {
         // no terminal process groups: the shell is at its prompt when nothing runs under it.
         // Listing every process takes a while on Windows, so a list up to 1.5 s old is used.
         let _ = master;
-        !crate::agents::procs_within(std::time::Duration::from_millis(1500)).iter().any(|p| p.ppid == shell)
+        !crate::agents::tabs::procs_within(std::time::Duration::from_millis(1500)).iter().any(|p| p.ppid == shell)
     }
 }
 
@@ -430,9 +430,13 @@ pub fn cwd_of(pids: &[u32]) -> HashMap<u32, String> {
 }
 
 pub fn listening() -> HashMap<u32, Vec<u16>> {
+    ports_by_pid(listeners::get_all().into_iter().flatten().filter(|l| l.protocol == listeners::Protocol::TCP && l.state == listeners::SocketState::Listen).map(|l| (l.process.pid, l.socket.port())))
+}
+
+fn ports_by_pid(open: impl IntoIterator<Item = (u32, u16)>) -> HashMap<u32, Vec<u16>> {
     let mut out: HashMap<u32, Vec<u16>> = HashMap::new();
-    for l in listeners::get_all().into_iter().flatten().filter(|l| l.protocol == listeners::Protocol::TCP && l.state == listeners::SocketState::Listen) {
-        out.entry(l.process.pid).or_default().push(l.socket.port());
+    for (pid, port) in open {
+        out.entry(pid).or_default().push(port);
     }
     for ports in out.values_mut() {
         ports.sort();
@@ -464,7 +468,7 @@ pub fn copy_image_cmd(win: bool, path: &str) -> (String, Vec<String>) {
 pub fn copy_image(path: &str) -> Result<(), String> {
     let (bin, args) = copy_image_cmd(WINDOWS, path);
     let out = command(bin).args(args).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+    crate::system::process::stdout_or_stderr(out).map(drop)
 }
 
 pub fn install_git() -> Result<(), String> {
@@ -681,6 +685,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn listening_ports_group_by_process_sorted_once_each() {
+        let got = ports_by_pid([(7, 5173), (7, 3000), (9, 80), (7, 5173)]);
+        assert_eq!(got, HashMap::from([(7, vec![3000, 5173]), (9, vec![80])]));
+    }
+
+    #[test]
     fn windows_paths_become_forward_slashed_with_a_capital_drive() {
         assert_eq!(slash_on(true, r"c:\Users\me\proj"), "C:/Users/me/proj");
         assert_eq!(slash_on(true, r"\\?\C:\Users\me"), "C:/Users/me");
@@ -740,8 +750,8 @@ mod tests {
     fn a_program_installed_under_a_folder_with_spaces_is_named_for_itself() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let cmd = own_cmd(&s(&["/Apps Folder/Tools/bin/bash.exe", "--rcfile", "x"]));
-        assert_eq!(crate::core::prog(&cmd), "bash");
-        assert_eq!(crate::core::prog(&own_cmd(&s(&["/Apps Folder/node/node", "/home/me/cli.js"]))), "cli.js");
+        assert_eq!(crate::terminal::tasks::prog(&cmd), "bash");
+        assert_eq!(crate::terminal::tasks::prog(&own_cmd(&s(&["/Apps Folder/node/node", "/home/me/cli.js"]))), "cli.js");
     }
 
     #[test]
