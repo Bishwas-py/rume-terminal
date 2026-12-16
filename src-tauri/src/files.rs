@@ -165,6 +165,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_log_is_read_from_its_tail_then_from_where_the_last_read_stopped() {
+        let d = dir_with(&[("run.log", "hello world")]);
+        let p = d.path().join("run.log").to_string_lossy().into_owned();
+        assert_eq!(read_log(p.clone(), 0), Ok(("hello world".into(), 11)));
+        std::fs::write(&p, "hello world more").unwrap();
+        assert_eq!(read_log(p.clone(), 11), Ok((" more".into(), 16)));
+        assert_eq!(read_log(p.clone(), 99), Ok(("hello world more".into(), 16)), "an offset past the end starts over at the tail");
+        let big = "x".repeat(70 * 1024);
+        std::fs::write(&p, &big).unwrap();
+        let (text, end) = read_log(p.clone(), 0).unwrap();
+        assert_eq!((text.len(), end), (64 * 1024, big.len() as u64));
+        assert!(read_log(d.path().join("none").to_string_lossy().into_owned(), 0).is_err());
+    }
+
+    #[test]
     fn a_zero_byte_inside_the_window_marks_bytes_as_binary() {
         let mut bytes = vec![b'a'; 100];
         assert!(!looks_binary(&bytes, 50));

@@ -22,6 +22,10 @@ impl Run {
     }
 }
 
+fn last_lines(text: &str, n: usize) -> String {
+    text.lines().rev().take(n).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
+}
+
 fn outcome(ok: bool) -> &'static str {
     if ok { "ok" } else { "failed" }
 }
@@ -144,7 +148,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
         });
     }
     let text = std::fs::read_to_string(&view.log).unwrap_or_default();
-    let output = text.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    let output = last_lines(&text, 12);
     Ok(RunOut { run: view, already: false, done: status.is_some(), ok: status.unwrap_or(true), output })
 }
 
@@ -164,6 +168,13 @@ pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_run_shows_its_last_lines_in_order() {
+        assert_eq!(last_lines("a\nb\nc\nd\n", 2), "c\nd");
+        assert_eq!(last_lines("only", 12), "only");
+        assert_eq!(last_lines("", 12), "");
+    }
 
     #[test]
     fn a_finished_run_is_logged_ok_or_failed() {

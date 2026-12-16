@@ -60,6 +60,24 @@ pub(crate) async fn tune(request: String, current: serde_json::Value, themes: Ve
          Reply with only a JSON object holding the keys to change and their new values. No prose."
     );
     let out = ask_off_main(harness, prompt).await?;
-    let json = out.find('{').and_then(|a| out.rfind('}').map(|b| &out[a..=b])).ok_or("the model did not return settings")?;
+    let json = json_object_in(&out).ok_or("the model did not return settings")?;
     serde_json::from_str(json).map_err(|e| e.to_string())
+}
+
+fn json_object_in(text: &str) -> Option<&str> {
+    let (a, b) = (text.find('{')?, text.rfind('}')?);
+    (a < b).then(|| &text[a..=b])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_json_object_is_cut_out_of_a_chatty_reply() {
+        assert_eq!(json_object_in("Sure! {\"theme\": \"night\"} done"), Some("{\"theme\": \"night\"}"));
+        assert_eq!(json_object_in("```json\n{\"a\": {\"b\": 1}}\n```"), Some("{\"a\": {\"b\": 1}}"));
+        assert_eq!(json_object_in("no settings"), None);
+        assert_eq!(json_object_in("} backwards {"), None);
+    }
 }

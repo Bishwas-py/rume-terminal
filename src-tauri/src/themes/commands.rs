@@ -40,8 +40,21 @@ fn themes_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
+fn theme_name(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect()
+}
+
+fn theme_order(mut list: Vec<String>) -> Vec<String> {
+    list.sort();
+    if let Some(i) = list.iter().position(|n| n == "system") {
+        let s = list.remove(i);
+        list.insert(0, s);
+    }
+    list
+}
+
 fn theme_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let clean: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
+    let clean = theme_name(name);
     if clean.is_empty() {
         return Err("a theme needs a name".into());
     }
@@ -51,16 +64,11 @@ fn theme_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub(crate) fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
     let dir = themes_dir(&app);
-    let mut list: Vec<String> = std::fs::read_dir(&dir)
+    let list = theme_order(std::fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".css").map(String::from))
-        .collect();
-    list.sort();
-    if let Some(i) = list.iter().position(|n| n == "system") {
-        let s = list.remove(i);
-        list.insert(0, s);
-    }
+        .collect());
     let app2 = app.clone();
     watch_once(&st, "\0themes", &dir, RecursiveMode::NonRecursive, move |ev| {
         for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
@@ -139,6 +147,20 @@ pub(crate) fn install_theme(app: AppHandle, path: String) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_name_keeps_only_letters_digits_dashes_and_underscores() {
+        assert_eq!(theme_name("My Theme_2-dark!.css"), "MyTheme_2-darkcss");
+        assert_eq!(theme_name("../../etc/passwd"), "etcpasswd");
+        assert_eq!(theme_name(" ./ "), "");
+    }
+
+    #[test]
+    fn themes_list_alphabetically_with_system_first() {
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(theme_order(names(&["paper", "night", "system", "focus"])), names(&["system", "focus", "night", "paper"]));
+        assert_eq!(theme_order(names(&["b", "a"])), names(&["a", "b"]));
+    }
 
     #[test]
     fn the_window_follows_the_themes_own_light_or_dark() {
