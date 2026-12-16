@@ -2,6 +2,7 @@ use crate::agents::sessions::{pasted_images, Prompt};
 use crate::clock::{ago, now, DAY_MS};
 use crate::intent::matcher::Matcher;
 use crate::paths::{name_of, or_home};
+use crate::short_text::one_line;
 use crate::state::App;
 use crate::storage::activity::Event;
 use crate::system::process::off_main;
@@ -84,7 +85,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
         "q.top_command" => {
             let mut count: HashMap<String, usize> = HashMap::new();
             for e in &cmds {
-                *count.entry(cmd(e).split_whitespace().collect::<Vec<_>>().join(" ")).or_default() += 1;
+                *count.entry(one_line(&cmd(e))).or_default() += 1;
             }
             let mut top: Vec<(String, usize)> = count.into_iter().collect();
             top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

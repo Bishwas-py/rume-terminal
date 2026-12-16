@@ -9,6 +9,10 @@ pub(crate) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
+pub(crate) fn stdout_or_stderr(out: std::process::Output) -> Result<String, String> {
+    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+}
+
 pub(crate) fn stdout(args: &[&str]) -> String {
     os::command(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
@@ -96,6 +100,14 @@ mod tests {
     fn off_main_hands_back_the_closure_result_or_its_panic_as_text() {
         assert_eq!(tauri::async_runtime::block_on(off_main(|| 2 + 2)), Ok(4));
         assert!(tauri::async_runtime::block_on(off_main(|| -> u8 { panic!("boom") })).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_command_gives_its_output_or_its_error_text() {
+        let run = |script: &str| std::process::Command::new("sh").args(["-c", script]).output().unwrap();
+        assert_eq!(stdout_or_stderr(run("echo out; echo err >&2")), Ok("out\n".to_string()));
+        assert_eq!(stdout_or_stderr(run("echo out; echo err >&2; exit 3")), Err("err\n".to_string()));
     }
 
     fn proc(pid: u32, ppid: u32) -> Proc {

@@ -28,6 +28,11 @@ pub const ABOUT_MAX: usize = 32;
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_line_collapses_every_run_of_whitespace_to_one_space() {
+        assert_eq!(one_line("  git \t status\n --short  "), "git status --short");
+        assert_eq!(one_line(" \n\t "), "");
+    }
 
     #[test]
     fn about_is_capped_on_a_word_boundary() {

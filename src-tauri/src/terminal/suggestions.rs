@@ -3,6 +3,7 @@ use crate::git::git;
 use crate::os::is_abs;
 use crate::projects::tooling::project_hints;
 use crate::secrets::has_creds;
+use crate::short_text::one_line;
 use crate::state::{tab_folder, App};
 use crate::storage::activity::Event;
 use serde::Serialize;
@@ -95,13 +96,12 @@ fn worth(c: &str, folder: &str) -> bool {
 }
 
 pub fn suggest(events: &[Event], folder: &str, prev: Option<&str>, now: u64, limit: usize) -> Vec<String> {
-    let norm = |c: &str| c.split_whitespace().collect::<Vec<_>>().join(" ");
-    let prev = prev.map(norm);
+    let prev = prev.map(one_line);
     let rank = |own: bool| {
         let mut score: std::collections::HashMap<String, (f64, u32)> = std::collections::HashMap::new();
         let mut before: std::collections::HashMap<&str, Option<String>> = std::collections::HashMap::new();
         for e in events {
-            let c = e.cmd.as_deref().map(norm);
+            let c = e.cmd.as_deref().map(one_line);
             let last = before.insert(e.folder.as_str(), c.clone());
             let Some(c) = c else { continue };
             if (e.folder == folder) != own || !worth(&c, &e.folder) {

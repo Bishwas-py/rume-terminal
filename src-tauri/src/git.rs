@@ -1,5 +1,5 @@
 use crate::os::{self, Slash};
-use crate::system::process::off_main;
+use crate::system::process::{off_main, stdout_or_stderr};
 use std::path::{Path, PathBuf};
 
 #[tauri::command]
@@ -16,10 +16,7 @@ pub(crate) async fn clone_repo(text: String, root: String) -> Result<Option<Stri
     })
     .await?
     .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git clone failed").trim().to_string());
-    }
+    stdout_or_stderr(out).map_err(|err| err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git clone failed").trim().to_string())?;
     Ok(Some(path.slash()))
 }
 

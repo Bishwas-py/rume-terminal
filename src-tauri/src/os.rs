@@ -464,7 +464,7 @@ pub fn copy_image_cmd(win: bool, path: &str) -> (String, Vec<String>) {
 pub fn copy_image(path: &str) -> Result<(), String> {
     let (bin, args) = copy_image_cmd(WINDOWS, path);
     let out = command(bin).args(args).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
+    crate::system::process::stdout_or_stderr(out).map(drop)
 }
 
 pub fn install_git() -> Result<(), String> {

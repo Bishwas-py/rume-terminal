@@ -2,6 +2,7 @@ use crate::agents::sessions::{fresh_prompts, kept_sessions, recent_sessions, ses
 use crate::clock::now;
 use crate::files::{project_files, rank_files};
 use crate::paths::name_of;
+use crate::short_text::one_line;
 use crate::state::App;
 use crate::storage::activity::Event;
 use crate::system::process::off_main;
@@ -84,7 +85,7 @@ pub fn task_items(events: &[Event]) -> Vec<Item> {
         .rev()
         .filter(|e| !e.folder.is_empty())
         .filter_map(|e| Some((e, e.cmd.as_deref()?.trim())))
-        .filter(|(e, c)| !c.is_empty() && seen.insert((e.folder.clone(), c.split_whitespace().collect::<Vec<_>>().join(" "))))
+        .filter(|(e, c)| !c.is_empty() && seen.insert((e.folder.clone(), one_line(c))))
         .map(|(e, c)| Item { kind: "task".into(), title: c.into(), sub: name_of(&e.folder), folder: e.folder.clone(), path: None })
         .collect()
 }

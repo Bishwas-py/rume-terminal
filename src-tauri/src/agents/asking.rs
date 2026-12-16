@@ -10,7 +10,7 @@ use crate::os::Slash;
 use crate::paths::{dir_entries, home, or_home};
 use crate::secrets::masked;
 use crate::state::App;
-use crate::system::process::off_main;
+use crate::system::process::{off_main, stdout_or_stderr};
 use crate::system::programs::{bin_dirs, shell_name};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -82,10 +82,7 @@ fn run_harness(h: &str, prompt: &str, args: &[&str], dir: &Path) -> Result<Strin
         .map_err(|e| short_error(h, &e.to_string()))?;
     child.stdin.take().ok_or("no stdin")?.write_all(format!("{}{prompt}", registry::ASKED_BY_RUME).as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| short_error(h, &e.to_string()))?;
-    if !out.status.success() {
-        return Err(short_error(h, &String::from_utf8_lossy(&out.stderr)));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    stdout_or_stderr(out).map(|s| s.trim().to_string()).map_err(|e| short_error(h, &e))
 }
 
 fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>, dir: &Path) -> Result<String, String> {

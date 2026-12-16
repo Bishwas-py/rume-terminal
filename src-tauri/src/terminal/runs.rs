@@ -4,6 +4,7 @@ use crate::os::{self, Slash};
 use crate::paths::{home, or_home};
 use crate::state::App;
 use crate::storage::run_log::{change_past, past_state, Past};
+use crate::short_text::one_line;
 use crate::storage::saved::data_file;
 use crate::system::process::{off_main, stdout};
 use crate::system::programs::in_shell;
@@ -138,7 +139,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
 }
 
 pub fn run_key(folder: &str, cmd: &str) -> String {
-    format!("{} :: {}", folder.trim_end_matches('/'), cmd.split_whitespace().collect::<Vec<_>>().join(" "))
+    format!("{} :: {}", folder.trim_end_matches('/'), one_line(cmd))
 }
 
 pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -> bool) -> String {
