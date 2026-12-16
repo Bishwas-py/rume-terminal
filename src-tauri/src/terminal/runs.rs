@@ -16,6 +16,16 @@ pub(crate) struct Run {
     pub(crate) child: std::process::Child,
 }
 
+impl Run {
+    fn is_live(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+fn outcome(ok: bool) -> &'static str {
+    if ok { "ok" } else { "failed" }
+}
+
 #[derive(Serialize, Clone)]
 pub(crate) struct RunView {
     id: String,
@@ -40,7 +50,7 @@ pub(crate) struct RunOut {
 #[tauri::command]
 pub(crate) async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
     let live: Vec<(RunView, u32)> = st.runs.lock().unwrap().values_mut()
-        .filter_map(|r| matches!(r.child.try_wait(), Ok(None)).then(|| (r.view.clone(), r.child.id()))).collect();
+        .filter_map(|r| r.is_live().then(|| (r.view.clone(), r.child.id()))).collect();
     let mut list = off_main(move || {
         let home = home().slash();
         live.into_iter().map(|(mut v, pid)| {
@@ -78,7 +88,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
     let view = {
         let st = app.state::<App>();
         let mut runs = st.runs.lock().unwrap();
-        if let Some(r) = runs.get_mut(&key).and_then(|r| matches!(r.child.try_wait(), Ok(None)).then_some(r)) {
+        if let Some(r) = runs.get_mut(&key).and_then(|r| r.is_live().then_some(r)) {
             return Ok(RunOut { run: r.view.clone(), already: true, done: false, ok: true, output: String::new() });
         }
         let dir = data_file(&app, "runs");
@@ -115,7 +125,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
     })
     .await?;
     if let Some(ok) = status {
-        past_state(&app, &view.id, if ok { "ok" } else { "failed" });
+        past_state(&app, &view.id, outcome(ok));
     }
     if status.is_none() {
         let (app2, k, done) = (app.clone(), key.clone(), view.clone());
@@ -127,7 +137,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
             if let Ok(Some(s)) = r.child.try_wait() {
                 runs.remove(&k);
                 drop(runs);
-                past_state(&app2, &done.id, if s.success() { "ok" } else { "failed" });
+                past_state(&app2, &done.id, outcome(s.success()));
                 let _ = app2.emit("run-done", (&done, s.success()));
                 return;
             }
@@ -154,6 +164,23 @@ pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_run_is_logged_ok_or_failed() {
+        assert_eq!(outcome(true), "ok");
+        assert_eq!(outcome(false), "failed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_is_live_until_its_process_ends() {
+        let view = RunView { id: "r1".into(), key: String::new(), title: String::new(), cmd: String::new(), folder: String::new(), at: 0, log: String::new(), doing: String::new() };
+        let mut run = Run { view, child: std::process::Command::new("sleep").arg("5").spawn().unwrap() };
+        assert!(run.is_live());
+        run.child.kill().unwrap();
+        run.child.wait().unwrap();
+        assert!(!run.is_live());
+    }
 
     #[test]
     fn a_running_job_shows_its_last_line_or_the_folder_it_is_in() {
