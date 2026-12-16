@@ -29,7 +29,7 @@
     {:else if b.type === 'code'}
       <Code block={b} />
     {:else}
-      <p class="note {b.tone}">{b.text}</p>
+      <p class="note tone {b.tone}">{b.text}</p>
     {/if}
   {/each}
 </div>
@@ -44,8 +44,4 @@
   summary:hover { color: var(--text); }
   details > :global(.view) { padding-left: 12px; border-left: 1px solid var(--line); margin-top: 4px; }
   .note { margin: 0; }
-  .bad { color: var(--bad); }
-  .warn { color: #e5c07b; }
-  .good { color: var(--ok); }
-  .dim { color: var(--dim); }
 </style>

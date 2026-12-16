@@ -11,8 +11,13 @@ export const giveActions = (a: Actions) => setContext(KEY, a);
 export const takeActions = () => getContext<Actions | undefined>(KEY);
 
 const where = (v: Value) => v.target ?? v.text;
+const remote = (v: Value) => (v.target && kindOf(v.target) === 'url' ? v.target : undefined);
 const open: Act = (v, a) => a.open(where(v));
-const copyOrRemote: Act = (v, a) => (v.target && kindOf(v.target) === 'url' ? openLink(v.target) : a.copy(v.text));
+const copyOrRemote: Act = (v, a) => {
+  const url = remote(v);
+  if (url) openLink(url);
+  else a.copy(v.text);
+};
 
 export const CLICK: Partial<Record<Kind, Act>> = {
   folder: open,
@@ -24,4 +29,4 @@ export const CLICK: Partial<Record<Kind, Act>> = {
   command: (v, a) => a.run(where(v)),
 };
 
-export const copies = (v: Value) => CLICK[v.kind] === copyOrRemote && !(v.target && kindOf(v.target) === 'url');
+export const copies = (v: Value) => CLICK[v.kind] === copyOrRemote && !remote(v);

@@ -31,6 +31,9 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 :root.linux, :root.linux body { background: var(--term-bg); }
 .mono { font-family: var(--mono); }
 .dim { color: var(--dim); }
+.tone.good { color: var(--ok); }
+.tone.warn { color: #e5c07b; }
+.tone.bad { color: var(--bad); }
 .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
 .grow { flex: 1; min-width: 0; }
 :is(nav, aside) .tiny { font-size: 11px; }

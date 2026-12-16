@@ -54,7 +54,7 @@ export function fromJson(data: unknown): View {
   ];
 }
 
-function json(text: string): unknown {
+function jsonIn(text: string): unknown {
   const lines = text.split('\n').filter((l) => l.trim());
   try {
     if (/^[[{]/.test(text)) return JSON.parse(text);
@@ -69,7 +69,7 @@ const most = <T>(xs: T[], ok: (x: T) => boolean) => xs.filter(ok).length >= Math
 
 export function fromText(out: string): View {
   const text = out.trim();
-  const data = json(text);
+  const data = jsonIn(text);
   if (data !== undefined) return fromJson(data);
   const lines = out.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim());
   if (!lines.length) return [];

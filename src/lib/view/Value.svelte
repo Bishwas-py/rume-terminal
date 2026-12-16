@@ -12,7 +12,7 @@
   const act = $derived(actions && CLICK[value.kind]);
   const label = $derived(labelOf(value, clock.now));
   const title = $derived(label !== value.text ? value.text : copies(value) ? (is(value.text) ? 'copied' : 'click to copy') : undefined);
-  const look = $derived(`t ${value.kind}${value.kind === 'status' ? ` ${toneOf(value.text)}` : ''}`);
+  const look = $derived(`t ${value.kind}${value.kind === 'status' ? ` tone ${toneOf(value.text)}` : ''}`);
 </script>
 
 {#if value.kind === 'plain'}
@@ -33,9 +33,6 @@
   .quote { color: var(--ok); }
   .ref, .branch { color: var(--dim); background: var(--soft); border-radius: 4px; padding: 0 4px; }
   .status { font-weight: 700; }
-  .status.bad { color: var(--bad); }
-  .status.warn { color: #e5c07b; }
-  .status.good { color: var(--ok); }
   .time { text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
   .file, .folder, .url, .command { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
   button:hover { color: var(--accent); }
