@@ -53,7 +53,7 @@
   table { border-collapse: collapse; display: block; }
   th { text-align: left; color: var(--dim); font-weight: normal; position: sticky; top: 0; background: var(--side); }
   th, td { padding: 2px 16px 2px 0; white-space: nowrap; vertical-align: top; }
-  td:not(:last-child) .line { white-space: pre; }
+  td .line { white-space: pre; }
   .t.id { color: var(--accent); }
   .t.num { color: #d19a66; }
   .t.str { color: var(--ok); }

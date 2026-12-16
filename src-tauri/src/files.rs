@@ -25,6 +25,11 @@ pub(crate) async fn file_diff(path: String) -> Option<String> {
 }
 
 #[tauri::command]
+pub(crate) fn is_folder(path: String) -> bool {
+    Path::new(&path).is_dir()
+}
+
+#[tauri::command]
 pub(crate) async fn read_file(path: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         if std::fs::metadata(&path).ok()?.len() > 4_000_000 {

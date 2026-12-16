@@ -1160,9 +1160,10 @@
     return { cmd, risky };
   }
 
-  function pickResult(it: Item) {
+  async function pickResult(it: Item) {
     searching = false;
     if (it.kind === 'task' && it.folder) return pasteInto(it.folder, it.title);
+    if (it.kind === 'file' && it.path && (await invoke<boolean>('is_folder', { path: it.path }).catch(() => false))) return openFolder(it.path);
     if (it.kind === 'project' || folders.some((f) => f.path === it.folder)) openFolder(it.folder);
     if (it.kind === 'file') {
       const a = (assets[it.folder] ?? []).find((x) => x.path === it.path);
