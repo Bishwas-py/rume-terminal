@@ -63,8 +63,12 @@ fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<Strin
 fn find_in(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String>) -> Vec<Item> {
     let mut items = extra;
     items.extend(task_items(&st.events.lock().unwrap()));
-    if let Some(k) = &kind {
-        items.retain(|i| &i.kind == k);
+    find_items(items, &query, kind.as_deref())
+}
+
+fn find_items(mut items: Vec<Item>, query: &str, kind: Option<&str>) -> Vec<Item> {
+    if let Some(k) = kind {
+        items.retain(|i| i.kind == k);
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return items.into_iter().take(300).collect();
@@ -75,7 +79,7 @@ fn find_in(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String
             return hits.into_iter().take(40).collect();
         }
     }
-    search(&items, &query, if kind.is_some() { 40 } else { 12 }).into_iter().cloned().collect()
+    search(&items, query, if kind.is_some() { 40 } else { 12 }).into_iter().cloned().collect()
 }
 
 pub fn task_items(events: &[Event]) -> Vec<Item> {
@@ -143,6 +147,16 @@ pub fn search<'a>(items: &'a [Item], query: &str, limit: usize) -> Vec<&'a Item>
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_kind_filter_lists_its_items_and_puts_title_prefix_matches_first() {
+        let it = |k: &str, t: &str| Item { kind: k.into(), title: t.into(), sub: String::new(), folder: "/p/a".into(), path: None };
+        let items = vec![it("file", "app/login.ts"), it("task", "npm run login"), it("file", "login.svelte"), it("file", "readme.md")];
+        let titles = |v: Vec<Item>| v.into_iter().map(|i| i.title).collect::<Vec<_>>();
+        assert_eq!(titles(find_items(items.clone(), " ", Some("file"))), ["app/login.ts", "login.svelte", "readme.md"]);
+        assert_eq!(titles(find_items(items.clone(), "LOGIN", Some("file"))), ["login.svelte", "app/login.ts"]);
+        assert!(find_items(items.clone(), "nothing here", Some("file")).is_empty());
+        assert_eq!(titles(find_items(items, "login", None)).len(), 3);
+    }
 
     #[test]
     fn task_items_are_past_commands_newest_first_once_per_folder() {

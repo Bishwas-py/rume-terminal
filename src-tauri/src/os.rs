@@ -430,9 +430,13 @@ pub fn cwd_of(pids: &[u32]) -> HashMap<u32, String> {
 }
 
 pub fn listening() -> HashMap<u32, Vec<u16>> {
+    ports_by_pid(listeners::get_all().into_iter().flatten().filter(|l| l.protocol == listeners::Protocol::TCP && l.state == listeners::SocketState::Listen).map(|l| (l.process.pid, l.socket.port())))
+}
+
+fn ports_by_pid(open: impl IntoIterator<Item = (u32, u16)>) -> HashMap<u32, Vec<u16>> {
     let mut out: HashMap<u32, Vec<u16>> = HashMap::new();
-    for l in listeners::get_all().into_iter().flatten().filter(|l| l.protocol == listeners::Protocol::TCP && l.state == listeners::SocketState::Listen) {
-        out.entry(l.process.pid).or_default().push(l.socket.port());
+    for (pid, port) in open {
+        out.entry(pid).or_default().push(port);
     }
     for ports in out.values_mut() {
         ports.sort();
@@ -679,6 +683,12 @@ pub fn keys() -> Vec<(String, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listening_ports_group_by_process_sorted_once_each() {
+        let got = ports_by_pid([(7, 5173), (7, 3000), (9, 80), (7, 5173)]);
+        assert_eq!(got, HashMap::from([(7, vec![3000, 5173]), (9, vec![80])]));
+    }
 
     #[test]
     fn windows_paths_become_forward_slashed_with_a_capital_drive() {

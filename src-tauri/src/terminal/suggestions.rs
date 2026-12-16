@@ -16,6 +16,16 @@ pub(crate) struct Pick {
     why: String,
 }
 
+fn hint_reason(cmd: &str) -> &'static str {
+    match cmd.split(' ').next() {
+        Some("cargo") => "Cargo.toml",
+        Some("make") => "Makefile",
+        Some("docker") => "compose file",
+        Some("git") => "git repo",
+        _ => "package.json",
+    }
+}
+
 pub(crate) fn picks_for(st: &App, folder: &str, prev: Option<&str>) -> Vec<Pick> {
     let events = st.events.lock().unwrap();
     let runs = |c: &str| events.iter().filter(|e| e.folder == folder && e.cmd.as_deref().is_some_and(|x| x.split_whitespace().eq(c.split_whitespace()))).count();
@@ -30,14 +40,7 @@ pub(crate) fn picks_for(st: &App, folder: &str, prev: Option<&str>) -> Vec<Pick>
     let borrowed: Vec<Pick> = picks.iter().position(|p| p.why.starts_with("from")).map(|i| picks.split_off(i)).unwrap_or_default();
     for cmd in project_hints(Path::new(folder)) {
         if picks.len() < 4 - usize::from(!borrowed.is_empty()) && !picks.iter().chain(&borrowed).any(|p| p.cmd == cmd) {
-            let why = match cmd.split(' ').next() {
-                Some("cargo") => "Cargo.toml",
-                Some("make") => "Makefile",
-                Some("docker") => "compose file",
-                Some("git") => "git repo",
-                _ => "package.json",
-            };
-            picks.push(Pick { cmd, why: why.into() });
+            picks.push(Pick { why: hint_reason(&cmd).into(), cmd });
         }
     }
     picks.extend(borrowed);
@@ -128,6 +131,15 @@ pub fn suggest(events: &[Event], folder: &str, prev: Option<&str>, now: u64, lim
 mod tests {
     use super::*;
     use crate::agents::sessions::parse_history;
+
+    #[test]
+    fn a_project_hint_says_which_file_it_came_from() {
+        assert_eq!(hint_reason("cargo test"), "Cargo.toml");
+        assert_eq!(hint_reason("make build"), "Makefile");
+        assert_eq!(hint_reason("docker compose up"), "compose file");
+        assert_eq!(hint_reason("git status"), "git repo");
+        assert_eq!(hint_reason("bun run dev"), "package.json");
+    }
 
     #[test]
     fn an_id_is_a_uuid_even_inside_quotes() {

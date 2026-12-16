@@ -30,12 +30,7 @@ pub(crate) async fn index(app: AppHandle) -> Result<(), String> {
     step("finding your shell", format!("{sh}, {} history file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
     let mut cmds: Vec<(u64, String)> = files.iter().flat_map(|f| parse_shell_history(&String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()))).collect();
     let n = cmds.len() as u64;
-    let start = now().saturating_sub(n * MINUTE_MS);
-    for (i, c) in cmds.iter_mut().enumerate() {
-        if c.0 == 0 {
-            c.0 = start + i as u64 * MINUTE_MS;
-        }
-    }
+    spread_untimed(&mut cmds, now());
     step("reading your history", format!("{n} commands"));
     let st = app.state::<App>();
     let mut known: Vec<PathBuf> = st.prompts.lock().unwrap().iter().map(|p| PathBuf::from(&p.folder)).collect();
@@ -105,6 +100,15 @@ pub fn parse_shell_history(text: &str) -> Vec<(u64, String)> {
         push(at, cmd);
     }
     out
+}
+
+fn spread_untimed(cmds: &mut [(u64, String)], now: u64) {
+    let start = now.saturating_sub(cmds.len() as u64 * MINUTE_MS);
+    for (i, c) in cmds.iter_mut().enumerate() {
+        if c.0 == 0 {
+            c.0 = start + i as u64 * MINUTE_MS;
+        }
+    }
 }
 
 fn normalize(p: &Path) -> PathBuf {
@@ -179,6 +183,13 @@ mod tests {
         );
         assert_eq!(parse_shell_history("#1700000000\nmake\n"), vec![(1_700_000_000_000, "make".into())]);
         assert_eq!(parse_shell_history("- cmd: cargo test\n  when: 1700000000\n"), vec![(1_700_000_000_000, "cargo test".into())]);
+    }
+
+    #[test]
+    fn untimed_commands_are_spread_one_minute_apart_ending_now() {
+        let mut cmds = vec![(0, "a".to_string()), (5, "b".to_string()), (0, "c".to_string())];
+        spread_untimed(&mut cmds, 10 * MINUTE_MS);
+        assert_eq!(cmds, [(7 * MINUTE_MS, "a".to_string()), (5, "b".to_string()), (9 * MINUTE_MS, "c".to_string())]);
     }
 
     #[test]
