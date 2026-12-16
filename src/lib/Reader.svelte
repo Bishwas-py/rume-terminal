@@ -170,7 +170,7 @@
   .views button { padding: 2px 8px; border-radius: 5px; color: var(--dim); }
   .views button.on { background: var(--sel); color: var(--text); }
   .ok { color: var(--ok); }
-  .del { color: #e06c75; }
+  .del { color: var(--bad); }
   .note { padding-top: 10px; }
   .code { flex: 1; display: flex; align-items: flex-start; overflow: auto; padding-top: 6px; }
   .tools { display: contents; }
@@ -202,7 +202,7 @@
   .mdview :global(img) { max-width: 100%; }
   .mdview :global(hr) { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
   .diff .add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
-  .diff .rem { background: color-mix(in srgb, #e06c75 16%, transparent); }
+  .diff .rem { background: color-mix(in srgb, var(--bad) 16%, transparent); }
   .diff .hunk { color: var(--accent); margin-top: 6px; }
   .reader {
     --syn-key: light-dark(#a626a4, #c678dd); --syn-str: light-dark(#50a14f, #98c379); --syn-num: light-dark(#986801, #d19a66);

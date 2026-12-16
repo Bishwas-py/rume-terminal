@@ -52,9 +52,7 @@
 {/if}
 
 <style>
-  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
-  .tiny { font-size: 11px; }
-  .failed { color: #e06c75; }
+  .failed { color: var(--bad); }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .thumb { display: flex; flex-direction: column; gap: 4px; }
   .pic { aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }

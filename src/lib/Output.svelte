@@ -42,7 +42,7 @@
   .top { display: flex; align-items: center; gap: 10px; }
   .top code { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   p { margin: 0; }
-  .failed { color: #e06c75; }
+  .failed { color: var(--bad); }
   .pairs, table, .lines { max-height: 320px; overflow: auto; user-select: text; line-height: 1.6; }
   .lines { display: flex; flex-direction: column; align-items: flex-start; }
   .line { white-space: pre-wrap; word-break: break-word; }
@@ -58,7 +58,7 @@
   .t.num { color: #d19a66; }
   .t.str { color: var(--ok); }
   .t.chip { color: var(--dim); background: var(--soft); border-radius: 4px; padding: 0 4px; }
-  .t.bad { color: #e06c75; font-weight: 700; }
+  .t.bad { color: var(--bad); font-weight: 700; }
   .t.warn { color: #e5c07b; font-weight: 700; }
   .t.good { color: var(--ok); font-weight: 700; }
   button.t { padding: 0; text-align: left; font: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
