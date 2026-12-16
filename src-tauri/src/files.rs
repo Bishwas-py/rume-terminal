@@ -1,10 +1,11 @@
 use crate::expiring::Recent;
 use crate::git::git_in;
+use crate::paths::mtime;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[tauri::command]
 pub(crate) async fn peek(path: String) -> String {
@@ -69,9 +70,7 @@ pub(crate) fn project_files(dir: &str) -> Listed {
             .lines()
             .take(20_000)
             .map(|rel| {
-                let at = std::fs::metadata(root.join(rel)).and_then(|m| m.modified()).ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-                (rel.to_string(), at)
+                (rel.to_string(), mtime(&root.join(rel)))
             })
             .collect();
         (top, files)

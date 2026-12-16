@@ -1,4 +1,5 @@
 use crate::agents::sessions::Kept;
+use crate::clock::epoch_ms;
 use crate::paths::{name_of, path_slug};
 use crate::short_text::one_line;
 use crate::system::process::Proc;
@@ -191,10 +192,6 @@ fn filed_folder(path: &Path, tail: &str) -> Option<String> {
     transcript::cwd_filed_as(tail, dir).or_else(|| transcript::cwd_filed_as(&head, dir)).or_else(|| transcript::transcript_cwd(&head)).or_else(|| transcript::transcript_cwd(tail))
 }
 
-fn ms(t: SystemTime) -> u64 {
-    t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
 impl Harness {
     pub fn root(&self, home: &Path) -> PathBuf {
         home.join(self.home)
@@ -267,7 +264,7 @@ impl Harness {
         files.into_iter().filter_map(|(path, at)| {
             if !cache.get(&path).is_some_and(|(seen, _)| *seen == at) {
                 let text = transcript::tail(&path).unwrap_or_default();
-                let kept = Kept { harness: self.bin.into(), title: transcript::session_title(&text), folder: filed_folder(&path, &text).unwrap_or_default(), at: ms(at), first: None };
+                let kept = Kept { harness: self.bin.into(), title: transcript::session_title(&text), folder: filed_folder(&path, &text).unwrap_or_default(), at: epoch_ms(at), first: None };
                 cache.insert(path.clone(), (at, kept));
             }
             Some((path.file_stem()?.to_string_lossy().into_owned(), cache.get(&path)?.1.clone()))
@@ -289,7 +286,7 @@ impl Harness {
         files.sort_by(|a, b| b.0.cmp(&a.0));
         files.into_iter().take(n).filter_map(|(at, file)| {
             let text = transcript::tail(&file)?;
-            Some(Saved { id: file.file_stem()?.to_string_lossy().into_owned(), title: transcript::session_title(&text), name: transcript::session_name(&text), at: ms(at), file })
+            Some(Saved { id: file.file_stem()?.to_string_lossy().into_owned(), title: transcript::session_title(&text), name: transcript::session_name(&text), at: epoch_ms(at), file })
         }).collect()
     }
 

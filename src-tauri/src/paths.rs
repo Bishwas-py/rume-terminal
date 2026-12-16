@@ -1,3 +1,4 @@
+use crate::clock::epoch_ms;
 use crate::os::Slash;
 use std::path::{Path, PathBuf};
 
@@ -16,12 +17,7 @@ pub(crate) fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
 }
 
 pub(crate) fn mtime(p: &Path) -> u64 {
-    std::fs::metadata(p)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    std::fs::metadata(p).and_then(|m| m.modified()).map_or(0, epoch_ms)
 }
 
 pub fn nearest_dir(p: &Path) -> PathBuf {

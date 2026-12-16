@@ -1,4 +1,5 @@
 use crate::agents::registry;
+use crate::clock::{epoch_ms, DAY_MS, HOUR_MS};
 use crate::os::{slash, Slash};
 use crate::paths::{home, name_of, path_slug};
 use crate::search::{stem, words, FILLER};
@@ -8,7 +9,6 @@ use crate::system::process::alive;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::UNIX_EPOCH;
 use tauri::State;
 
 fn history_files() -> Vec<PathBuf> {
@@ -74,7 +74,7 @@ pub(crate) fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
         let folder = folders.iter().find(|f| path_slug(f) == dir_name).cloned().unwrap_or_default();
         for session in std::fs::read_dir(project.path()).into_iter().flatten().flatten() {
             for img in std::fs::read_dir(session.path().join("images")).into_iter().flatten().flatten() {
-                let at = img.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+                let at = img.metadata().and_then(|m| m.modified()).map_or(0, epoch_ms);
                 out.push((img.path().slash(), at, folder.clone()));
             }
         }
@@ -212,10 +212,9 @@ pub fn parse_history(jsonl: &str) -> (Vec<RecentFolder>, Vec<Prompt>) {
 }
 
 pub fn usual_folders(prompts: &[Prompt], now: u64, take: usize) -> Vec<String> {
-    const HOUR: u64 = 3_600_000;
-    let hour = |t: u64| (t / HOUR) % 24;
+    let hour = |t: u64| (t / HOUR_MS) % 24;
     let mut count: Vec<(String, usize)> = Vec::new();
-    for p in prompts.iter().filter(|p| p.at <= now && now - p.at < 30 * 24 * HOUR) {
+    for p in prompts.iter().filter(|p| p.at <= now && now - p.at < 30 * DAY_MS) {
         let d = (hour(p.at) + 24 - hour(now)) % 24;
         if d > 1 && d < 23 {
             continue;
@@ -312,8 +311,7 @@ not json at all
 
     #[test]
     fn usual_folders_rank_by_work_near_this_hour() {
-        let h = 3_600_000u64;
-        let day = 24 * h;
+        let (h, day) = (HOUR_MS, DAY_MS);
         let now = 40 * day + 14 * h;
         let p = |folder: &str, at: u64| Prompt { folder: folder.into(), text: "x".into(), at, ..Default::default() };
         let prompts = vec![

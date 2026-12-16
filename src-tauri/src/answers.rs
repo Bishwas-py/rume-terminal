@@ -1,13 +1,13 @@
 use crate::agents::sessions::{pasted_images, Prompt};
-use crate::clock::{ago, now};
+use crate::clock::{ago, now, DAY_MS};
+use crate::intent::matcher::Matcher;
 use crate::paths::{name_of, or_home};
 use crate::state::App;
-use tauri::{AppHandle, Manager};
 use crate::storage::activity::Event;
-use crate::intent::matcher::Matcher;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use tauri::{AppHandle, Manager};
 
 pub struct Known {
     pub now: u64,
@@ -135,7 +135,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
             said(format!("{} · {} · {what}", name_of(&folder), ago(k.now, at)), Some(&folder))
         }
         "q.top_folder" => {
-            let week = k.now.saturating_sub(7 * 24 * 3_600_000);
+            let week = k.now.saturating_sub(7 * DAY_MS);
             let mut count: HashMap<&str, usize> = HashMap::new();
             for f in k.events.iter().filter(|e| e.at >= week).map(|e| e.folder.as_str()).chain(k.prompts.iter().filter(|p| p.at >= week).map(|p| p.folder.as_str())) {
                 *count.entry(f).or_default() += 1;
@@ -188,9 +188,9 @@ pub(crate) async fn answer_here(app: AppHandle, query: String, folder: String, t
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::{HOUR_MS as H, MINUTE_MS};
 
-    const H: u64 = 3_600_000;
-    const NOW: u64 = 100 * 24 * H;
+    const NOW: u64 = 100 * DAY_MS;
 
     fn ev(at: u64, folder: &str, cmd: &str) -> Event {
         Event { at, folder: folder.into(), cmd: Some(cmd.into()) }
@@ -208,14 +208,14 @@ mod tests {
                 ev(NOW - 4 * H, "/u/p/beta", "git status"),
                 ev(NOW - 2 * H, "/u/p/beta", "git push"),
                 ev(NOW - H, "/u/p/site", "git status"),
-                ev(NOW - 3 * 60_000, "/u/p/site", "npm run dev"),
+                ev(NOW - 3 * MINUTE_MS, "/u/p/site", "npm run dev"),
             ],
             prompts: vec![
                 Prompt { folder: "/u/p/beta".into(), text: "fix the tab bar".into(), at: NOW - 26 * H, ..Default::default() },
                 Prompt { folder: "/u/p/site".into(), text: "look at /u/Downloads/report.pdf and summarise".into(), at: NOW - 3 * H, ..Default::default() },
-                Prompt { folder: "/u/p/site".into(), text: "[Image #4] make the button blue".into(), at: NOW - 10 * 60_000, ..Default::default() },
+                Prompt { folder: "/u/p/site".into(), text: "[Image #4] make the button blue".into(), at: NOW - 10 * MINUTE_MS, ..Default::default() },
             ],
-            images: vec![("/tmp/c/site/s1/images/52.png".into(), NOW - 10 * 60_000, "/u/p/site".into())],
+            images: vec![("/tmp/c/site/s1/images/52.png".into(), NOW - 10 * MINUTE_MS, "/u/p/site".into())],
             made: vec![("/u/p/beta/dist/beta.zip".into(), NOW - H, "/u/p/beta".into())],
         }
     }

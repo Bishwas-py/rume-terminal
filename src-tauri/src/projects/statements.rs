@@ -104,8 +104,8 @@ mod tests {
 
     #[test]
     fn fact_line_joins_what_is_known() {
-        let now = 10 * 3_600_000;
-        assert_eq!(fact_line(Some(("feat/x".into(), 3, 0)), Some(("bun dev", now - 2 * 3_600_000)), now), "3 uncommitted · ran bun dev 2h ago · feat/x");
+        let now = 10 * crate::clock::HOUR_MS;
+        assert_eq!(fact_line(Some(("feat/x".into(), 3, 0)), Some(("bun dev", now - 2 * crate::clock::HOUR_MS)), now), "3 uncommitted · ran bun dev 2h ago · feat/x");
         assert_eq!(fact_line(Some(("main".into(), 0, 1)), None, now), "clean · 1 unpushed · main");
         assert_eq!(fact_line(None, Some(("ls", now - 30_000)), now), "ran ls just now");
         assert_eq!(fact_line(None, None, now), "");

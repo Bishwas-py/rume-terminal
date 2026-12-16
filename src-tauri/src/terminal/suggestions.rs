@@ -1,4 +1,4 @@
-use crate::clock::now;
+use crate::clock::{now, DAY_MS};
 use crate::git::git;
 use crate::os::is_abs;
 use crate::projects::tooling::project_hints;
@@ -111,7 +111,7 @@ pub fn suggest(events: &[Event], folder: &str, prev: Option<&str>, now: u64, lim
                 None => matches!(last, None | Some(None)),
                 Some(p) => last.as_ref().and_then(|l| l.as_deref()) == Some(p.as_str()),
             };
-            let age = now.saturating_sub(e.at) as f64 / 86_400_000.0;
+            let age = now.saturating_sub(e.at) as f64 / DAY_MS as f64;
             let s = score.entry(c).or_default();
             s.0 += 0.5f64.powf(age / 14.0) * if fits { 4.0 } else { 1.0 };
             s.1 += 1;
@@ -149,12 +149,12 @@ mod tests {
         let home = dirs::home_dir().unwrap();
         let (recent, prompts) = parse_history(&fs::read_to_string(home.join(".claude/history.jsonl")).unwrap_or_default());
         let cmds = parse_shell_history(&String::from_utf8_lossy(&fs::read(home.join(".zsh_history")).unwrap_or_default()));
-        let cmds: Vec<(u64, String)> = cmds.into_iter().enumerate().map(|(i, (_, c))| (1_000_000 + i as u64 * 60_000, c)).collect();
+        let cmds: Vec<(u64, String)> = cmds.into_iter().enumerate().map(|(i, (_, c))| (1_000_000 + i as u64 * crate::clock::MINUTE_MS, c)).collect();
         let mut known: Vec<PathBuf> = prompts.iter().map(|p| PathBuf::from(&p.folder)).collect();
         known.sort();
         known.dedup();
         let events = replay(&cmds, &home, &known);
-        let now = 1_000_000 + cmds.len() as u64 * 60_000;
+        let now = 1_000_000 + cmds.len() as u64 * crate::clock::MINUTE_MS;
         for r in recent.iter().take(24) {
             let mut got = suggest(&events, &r.path, None, now, 4);
             for h in project_hints(Path::new(&r.path)) {
@@ -170,7 +170,7 @@ mod tests {
         Event { at, folder: folder.into(), cmd: cmd.map(String::from) }
     }
 
-    const DAY: u64 = 86_400_000;
+    use crate::clock::DAY_MS as DAY;
 
     #[test]
     fn suggest_puts_what_usually_starts_a_session_here_first() {

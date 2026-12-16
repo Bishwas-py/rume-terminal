@@ -1,6 +1,7 @@
 use crate::agents::asking::ask_harness;
 use crate::agents::{registry, transcript};
 use crate::os::{self, Shell, Slash};
+use crate::clock::{epoch_ms, now};
 use crate::expiring::Recent;
 use crate::files::kind_of;
 use crate::paths::{expand, name_of};
@@ -12,7 +13,7 @@ use crate::state::{tab_folder, App};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
 #[derive(Serialize, Clone)]
@@ -86,7 +87,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
             let full = expand(&p, &home());
             let kind = kind_of(&full);
             let meta = std::fs::metadata(&full).ok().filter(|m| m.is_file() && m.len() > 0 && matches!(kind, "image" | "video" | "audio" | "doc"))?;
-            let at = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+            let at = meta.modified().map_or(0, epoch_ms);
             if at < since { return None; }
             Some(Asset { folder: folder.clone(), path: full.slash(), name: name_of(&p), kind: kind.into(), size: meta.len(), at, by: by.clone() })
         }).take(80).collect())
@@ -129,7 +130,7 @@ fn agent_named(h: &'static registry::Harness, pid: u32, secs: u64, folder: &str)
     let (name, session) = if h.live.is_some() {
         (h.live_name(&home(), pid).flatten(), h.live_session(&home(), pid))
     } else {
-        let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64).saturating_sub((secs + 1) * 1000);
+        let started = now().saturating_sub((secs + 1) * 1000);
         h.live_thread(&home(), &cwd_of(pid).unwrap_or_else(|| folder.into()), started).map_or((None, None), |(id, name)| (name, Some(id)))
     };
     Named { pid: Some(pid), agent: Some(h.bin.into()), name: name.unwrap_or_else(|| h.bin.into()), session, busy: true }

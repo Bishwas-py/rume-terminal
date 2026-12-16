@@ -1,5 +1,5 @@
 use crate::agents::sessions::kept_sessions;
-use crate::clock::now;
+use crate::clock::{now, MINUTE_MS};
 use crate::os::{is_abs, slash, Slash};
 use crate::paths::{expand, home};
 use crate::projects::detect::first_folders;
@@ -30,10 +30,10 @@ pub(crate) async fn index(app: AppHandle) -> Result<(), String> {
     step("finding your shell", format!("{sh}, {} history file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
     let mut cmds: Vec<(u64, String)> = files.iter().flat_map(|f| parse_shell_history(&String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()))).collect();
     let n = cmds.len() as u64;
-    let start = now().saturating_sub(n * 60_000);
+    let start = now().saturating_sub(n * MINUTE_MS);
     for (i, c) in cmds.iter_mut().enumerate() {
         if c.0 == 0 {
-            c.0 = start + i as u64 * 60_000;
+            c.0 = start + i as u64 * MINUTE_MS;
         }
     }
     step("reading your history", format!("{n} commands"));
@@ -127,7 +127,7 @@ pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Eve
     let mut last_at = 0u64;
     let mut out = Vec::new();
     for (at, cmd) in cmds {
-        if *at > 0 && last_at > 0 && at.saturating_sub(last_at) > 30 * 60_000 {
+        if *at > 0 && last_at > 0 && at.saturating_sub(last_at) > 30 * MINUTE_MS {
             (cwd, prev) = (None, None);
         }
         if *at > 0 {
@@ -208,7 +208,7 @@ mod tests {
     fn replay_forgets_the_folder_after_a_long_gap() {
         let d = tempfile::tempdir().unwrap();
         let a = d.path().to_string_lossy().into_owned();
-        let e = replay(&[(1, format!("cd {a}")), (2, "make".into()), (2 + 3_600_000, "make".into())], Path::new("/u"), &[]);
+        let e = replay(&[(1, format!("cd {a}")), (2, "make".into()), (2 + crate::clock::HOUR_MS, "make".into())], Path::new("/u"), &[]);
         assert_eq!(e[0].folder, crate::os::slash(&a));
         assert_eq!(e[1].folder, "");
     }

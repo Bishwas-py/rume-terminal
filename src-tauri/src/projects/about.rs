@@ -1,6 +1,6 @@
 use crate::agents::asking::ask_harness;
 use crate::agents::registry;
-use crate::clock::now;
+use crate::clock::{now, MINUTE_MS};
 use crate::os;
 use crate::paths::home;
 use crate::projects::identity::{describe, project_text};
@@ -54,7 +54,7 @@ pub(crate) fn abouts_path(app: &AppHandle) -> PathBuf {
 pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String, harness: String) -> Extra {
     static PRS: Mutex<Option<HashMap<String, (u64, Option<Pr>)>>> = Mutex::new(None);
     let key = format!("{folder}\u{1}{branch}");
-    let cached = PRS.lock().unwrap().get_or_insert_with(HashMap::new).get(&key).filter(|(at, _)| now() - at < 300_000).map(|(_, p)| p.clone());
+    let cached = PRS.lock().unwrap().get_or_insert_with(HashMap::new).get(&key).filter(|(at, _)| now() - at < 5 * MINUTE_MS).map(|(_, p)| p.clone());
     let pr = match cached {
         Some(p) => p,
         None if branch.is_empty() || branch == "main" || branch == "master" => None,
