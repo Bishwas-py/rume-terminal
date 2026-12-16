@@ -28,6 +28,12 @@ pub(crate) fn bin_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+pub(crate) fn agent_command(bin: &std::path::Path, args: &[&str], dirs: &[PathBuf]) -> std::process::Command {
+    let mut cmd = os::command(bin);
+    cmd.args(args).env("PATH", std::env::join_paths(dirs).unwrap_or_default()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+    cmd
+}
+
 pub fn find_bin(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let names = crate::os::exe_names(name);
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| crate::os::runnable(p))
@@ -44,6 +50,16 @@ pub fn short_error(h: &str, stderr: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn an_agent_command_finds_tools_on_the_given_dirs_and_takes_its_args() {
+        let dirs = [PathBuf::from("/opt/a"), PathBuf::from("/opt/b")];
+        let cmd = agent_command(std::path::Path::new("/opt/a/claude"), &["-p", "--x"], &dirs);
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["-p", "--x"]);
+        let path = cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).unwrap();
+        assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), dirs);
+    }
 
     #[cfg(unix)]
     #[test]

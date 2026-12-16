@@ -13,6 +13,10 @@ pub struct Event {
     pub cmd: Option<String>,
 }
 
+pub(crate) fn commands_in(events: &[Event], folder: &str, limit: usize) -> Vec<String> {
+    events.iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(limit).collect()
+}
+
 pub fn relink_lines(text: &str, old: &str, new: &str) -> String {
     text.lines().map(|l| match serde_json::from_str::<serde_json::Value>(l) {
         Ok(mut v) if v["folder"] == old => {
@@ -39,6 +43,14 @@ pub(crate) fn record(app: &AppHandle, st: &App, folder: &str, cmd: Option<String
 mod tests {
     use super::*;
 
+    #[test]
+    fn commands_in_a_folder_come_newest_first_and_stop_at_the_limit() {
+        let e = |at, folder: &str, cmd: Option<&str>| Event { at, folder: folder.into(), cmd: cmd.map(str::to_string) };
+        let events = [e(1, "/a", Some("ls")), e(2, "/b", Some("pwd")), e(3, "/a", None), e(4, "/a", Some("git status")), e(5, "/a", Some("make"))];
+        assert_eq!(commands_in(&events, "/a", 2), ["make", "git status"]);
+        assert_eq!(commands_in(&events, "/a", 9), ["make", "git status", "ls"]);
+        assert!(commands_in(&events, "/c", 9).is_empty());
+    }
 
     #[test]
     fn history_follows_a_moved_folder() {

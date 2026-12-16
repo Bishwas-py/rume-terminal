@@ -116,6 +116,10 @@ pub struct Prompt {
     pub session: String,
 }
 
+pub(crate) fn prompts_in(prompts: &[Prompt], folder: &str, limit: usize, chars: usize) -> Vec<String> {
+    prompts.iter().rev().filter(|p| p.folder == folder).take(limit).map(|p| p.text.chars().take(chars).collect()).collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionHit {
     pub harness: String,
@@ -232,6 +236,14 @@ pub fn usual_folders(prompts: &[Prompt], now: u64, take: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn prompts_in_a_folder_come_newest_first_clipped_and_stop_at_the_limit() {
+        let p = |at, folder: &str, text: &str| Prompt { folder: folder.into(), text: text.into(), at, session: String::new() };
+        let prompts = [p(1, "/a", "first ask"), p(2, "/b", "elsewhere"), p(3, "/a", "second ask"), p(4, "/a", "thïrd ask")];
+        assert_eq!(prompts_in(&prompts, "/a", 2, 100), ["thïrd ask", "second ask"]);
+        assert_eq!(prompts_in(&prompts, "/a", 9, 3), ["thï", "sec", "fir"]);
+        assert!(prompts_in(&prompts, "/c", 9, 100).is_empty());
+    }
 
     const HISTORY: &str = r#"{"display":"build the racing game lobby","timestamp":1000,"project":"/p/pact-racers"}
 {"display":"/exit","timestamp":2000,"project":"/p/pact-racers"}

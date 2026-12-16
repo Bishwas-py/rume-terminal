@@ -1,17 +1,18 @@
 use crate::agents::registry;
+use crate::agents::sessions::prompts_in;
 use crate::agents::tabs::{live_agent, shell_of};
+use crate::storage::activity::commands_in;
 use crate::agents::transcript;
 use crate::os;
 use crate::paths::{name_of, nearest_dir};
 use crate::search::Item;
-use crate::system::programs::{find_bin, short_error};
+use crate::system::programs::{agent_command, bin_dirs, find_bin, shell_name, short_error};
 use crate::git::git_in;
 use crate::os::Slash;
 use crate::paths::{dir_entries, home, or_home};
 use crate::secrets::masked;
 use crate::state::App;
 use crate::system::process::{off_main, stdout_or_stderr};
-use crate::system::programs::{bin_dirs, shell_name};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -34,10 +35,7 @@ fn answering() -> impl Iterator<Item = &'static registry::Harness> {
 }
 
 pub(crate) fn answers(bin: &Path, args: &[&str], prompt: &str, limit: Duration) -> bool {
-    let Ok(mut child) = os::command(bin).args(args)
-        .env("PATH", std::env::join_paths(bin_dirs()).unwrap_or_default())
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
-        .spawn() else { return false };
+    let Ok(mut child) = agent_command(bin, args, &bin_dirs()).stderr(std::process::Stdio::null()).spawn() else { return false };
     if let Some(mut i) = child.stdin.take() {
         let _ = i.write_all(format!("{}{prompt}", registry::ASKED_BY_RUME).as_bytes());
     }
@@ -71,12 +69,8 @@ pub(crate) async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, 
 fn run_harness(h: &str, prompt: &str, args: &[&str], dir: &Path) -> Result<String, String> {
     let dirs = bin_dirs();
     let bin = find_bin(h, &dirs).ok_or_else(|| format!("{h} is not installed"))?;
-    let mut child = os::command(bin)
-        .args(args)
-        .env("PATH", std::env::join_paths(&dirs).unwrap_or_default())
+    let mut child = agent_command(&bin, args, &dirs)
         .current_dir(dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| short_error(h, &e.to_string()))?;
@@ -169,8 +163,8 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
 #[tauri::command]
 pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: String, harness: String, doing: String, tab: String, screen: String) -> Result<String, String> {
     let folder = or_home(folder);
-    let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(8).collect();
-    let prompts: Vec<String> = st.prompts.lock().unwrap().iter().rev().filter(|p| p.folder == folder).map(|p| p.text.chars().take(200).collect()).take(3).collect();
+    let cmds = commands_in(&st.events.lock().unwrap(), &folder, 8);
+    let prompts = prompts_in(&st.prompts.lock().unwrap(), &folder, 3, 200);
     let shell = shell_of(&st, &tab);
     off_main(move || {
         let here = folder_context(Path::new(&folder));

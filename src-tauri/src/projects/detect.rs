@@ -11,11 +11,7 @@ use tauri::State;
 
 #[tauri::command]
 pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<String>) -> Result<Vec<Child>, ()> {
-    let mut last: HashMap<String, u64> = HashMap::new();
-    for (f, at) in st.prompts.lock().unwrap().iter().map(|p| (&p.folder, p.at)).chain(st.events.lock().unwrap().iter().map(|e| (&e.folder, e.at))) {
-        let v = last.entry(f.clone()).or_default();
-        *v = (*v).max(at);
-    }
+    let last = latest_per_folder(st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at)).chain(st.events.lock().unwrap().iter().map(|e| (e.folder.clone(), e.at))));
     off_main(move || {
         let roots: Vec<&Path> = roots.iter().map(Path::new).collect();
         let mut out = all_projects(&roots, &known);
@@ -70,14 +66,18 @@ pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Child> {
     found.chain(known).filter(|p| seen.insert(p.clone())).map(child).collect()
 }
 
-pub fn first_folders(events: &[Event], chats: &[(String, u64)], home: &Path, limit: usize) -> Vec<String> {
-    let mut latest: HashMap<&str, u64> = HashMap::new();
-    let worked = events.iter().map(|e| (e.folder.as_str(), e.at)).chain(chats.iter().map(|(f, at)| (f.as_str(), *at)));
-    for (folder, at) in worked.filter(|(f, _)| !f.is_empty()) {
+pub(crate) fn latest_per_folder<K: std::hash::Hash + Eq>(worked: impl IntoIterator<Item = (K, u64)>) -> HashMap<K, u64> {
+    let mut latest: HashMap<K, u64> = HashMap::new();
+    for (folder, at) in worked {
         let last = latest.entry(folder).or_default();
         *last = (*last).max(at);
     }
-    let mut found: Vec<(&str, u64)> = latest.into_iter()
+    latest
+}
+
+pub fn first_folders(events: &[Event], chats: &[(String, u64)], home: &Path, limit: usize) -> Vec<String> {
+    let worked = events.iter().map(|e| (e.folder.as_str(), e.at)).chain(chats.iter().map(|(f, at)| (f.as_str(), *at)));
+    let mut found: Vec<(&str, u64)> = latest_per_folder(worked.filter(|(f, _)| !f.is_empty())).into_iter()
         .filter(|(f, _)| { let p = Path::new(f); p != home && p.is_dir() && is_project(p) && !is_root(p, home) })
         .collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -112,6 +112,12 @@ mod tests {
     use super::*;
     use crate::test_folders::project;
     use std::fs;
+
+    #[test]
+    fn each_folder_keeps_its_latest_time() {
+        let got = latest_per_folder([("/a", 5), ("/b", 2), ("/a", 9), ("/a", 1)]);
+        assert_eq!(got, HashMap::from([("/a", 9), ("/b", 2)]));
+    }
 
     #[test]
     fn shared_parents_of_recent_projects_are_root_candidates() {

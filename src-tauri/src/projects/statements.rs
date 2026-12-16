@@ -1,6 +1,8 @@
 use crate::agents::asking::ask_off_main;
 use crate::system::process::off_main;
 use crate::agents::registry;
+use crate::agents::sessions::prompts_in;
+use crate::storage::activity::commands_in;
 use crate::clock::{ago, now};
 use crate::git::{git_brief, git_in};
 use crate::paths::{home, name_of};
@@ -64,8 +66,8 @@ pub(crate) async fn statements(app: AppHandle, folders: Vec<String>, harness: St
 }
 
 async fn asked_statement(st: &App, folder: &str, harness: &str) -> Option<String> {
-    let prompts: Vec<String> = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).rev().take(12).map(|p| format!("- asked: {}", p.text.chars().take(240).collect::<String>())).collect();
-    let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(10).map(|c| format!("- ran: {c}")).collect();
+    let prompts: Vec<String> = prompts_in(&st.prompts.lock().unwrap(), folder, 12, 240).into_iter().map(|p| format!("- asked: {p}")).collect();
+    let cmds: Vec<String> = commands_in(&st.events.lock().unwrap(), folder, 10).into_iter().map(|c| format!("- ran: {c}")).collect();
     let chats: Vec<String> = registry::saved_in(&home(), folder, 3).into_iter().rev().map(|s| format!("- chatted with an agent: {}", s.name.chars().take(240).collect::<String>())).collect();
     let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).chain(chats).collect();
     let prompt = format!(

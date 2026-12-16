@@ -83,12 +83,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
             said(list.join("\n"), cmds.first().map(|e| e.folder.as_str()))
         }
         "q.top_command" => {
-            let mut count: HashMap<String, usize> = HashMap::new();
-            for e in &cmds {
-                *count.entry(one_line(&cmd(e))).or_default() += 1;
-            }
-            let mut top: Vec<(String, usize)> = count.into_iter().collect();
-            top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let top = tally(cmds.iter().map(|e| one_line(&cmd(e))));
             (!top.is_empty()).then_some(())?;
             said(top.iter().take(5).map(|(c, n)| format!("{c} · {n} time{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join("\n"), None)
         }
@@ -138,12 +133,7 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
         }
         "q.top_folder" => {
             let week = k.now.saturating_sub(7 * DAY_MS);
-            let mut count: HashMap<&str, usize> = HashMap::new();
-            for f in k.events.iter().filter(|e| e.at >= week).map(|e| e.folder.as_str()).chain(k.prompts.iter().filter(|p| p.at >= week).map(|p| p.folder.as_str())) {
-                *count.entry(f).or_default() += 1;
-            }
-            let mut top: Vec<(&str, usize)> = count.into_iter().collect();
-            top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            let top = tally(k.events.iter().filter(|e| e.at >= week).map(|e| e.folder.as_str()).chain(k.prompts.iter().filter(|p| p.at >= week).map(|p| p.folder.as_str())));
             let first = top.first()?.0.to_string();
             said(top.iter().take(3).map(|(f, n)| format!("{} · {n} things this week", name_of(f))).collect::<Vec<_>>().join("\n"), Some(&first))
         }
@@ -160,6 +150,16 @@ fn resolve(id: &str, text: &str, k: &Known) -> Option<Answer> {
         }
         _ => None,
     }
+}
+
+fn tally<K: std::hash::Hash + Ord>(items: impl IntoIterator<Item = K>) -> Vec<(K, usize)> {
+    let mut count: HashMap<K, usize> = HashMap::new();
+    for k in items {
+        *count.entry(k).or_default() += 1;
+    }
+    let mut top: Vec<(K, usize)> = count.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    top
 }
 
 fn latest(k: &Known, folder: Option<&str>) -> Option<(String, u64, String)> {
@@ -191,6 +191,13 @@ pub(crate) async fn answer_here(app: AppHandle, query: String, folder: String, t
 mod tests {
     use super::*;
     use crate::clock::{HOUR_MS as H, MINUTE_MS};
+
+    #[test]
+    fn a_tally_counts_each_item_most_first_and_breaks_ties_alphabetically() {
+        assert_eq!(tally(["b", "a", "c", "b", "a", "b"]), [("b", 3), ("a", 2), ("c", 1)]);
+        assert_eq!(tally(["z", "y"]), [("y", 1), ("z", 1)]);
+        assert!(tally(Vec::<&str>::new()).is_empty());
+    }
 
     const NOW: u64 = 100 * DAY_MS;
 
