@@ -3,7 +3,7 @@ use crate::intent::settings_words::COLORS;
 use crate::agents::registry::all_notes_files;
 use crate::state::App;
 use crate::storage::saved::{change_saved, data_file, read_saved};
-use crate::themes::import::theme_from;
+use crate::themes::import::{hex, is_dark, theme_from};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -121,8 +121,7 @@ pub(crate) fn colors() -> Vec<(String, String, String)> {
 pub(crate) fn tint(app: AppHandle, bg: String) -> Result<String, String> {
     let h = bg.trim_start_matches('#');
     let full: String = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_string() };
-    let ch = |i: usize| u8::from_str_radix(full.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64;
-    let dark = (0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4)) / 255.0 < 0.5;
+    let dark = hex(&full).is_some_and(is_dark);
     let fg = if dark { "#e6e8eb" } else { "#1d1d1f" };
     let css = theme_from("tint", &format!("background = #{full}\nforeground = {fg}\n")).ok_or("not a color Rume can use")?;
     std::fs::write(theme_file(&app, "tint")?, css).map_err(|e| e.to_string())?;

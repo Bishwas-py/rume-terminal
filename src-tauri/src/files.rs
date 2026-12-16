@@ -44,7 +44,7 @@ pub(crate) async fn read_file(path: String) -> Option<String> {
             return None;
         }
         let bytes = std::fs::read(&path).ok()?;
-        (!bytes.iter().take(8000).any(|&b| b == 0)).then(|| String::from_utf8_lossy(&bytes).into_owned())
+        (!looks_binary(&bytes, 8000)).then(|| String::from_utf8_lossy(&bytes).into_owned())
     })
     .await
     .ok()
@@ -103,8 +103,12 @@ pub(crate) fn read_log(path: String, from: u64) -> Result<(String, u64), String>
     Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
 }
 
+pub fn looks_binary(bytes: &[u8], window: usize) -> bool {
+    bytes[..bytes.len().min(window)].contains(&0)
+}
+
 pub fn peek_text(bytes: &[u8], max_lines: usize) -> Option<String> {
-    if bytes[..bytes.len().min(8192)].contains(&0) {
+    if looks_binary(bytes, 8192) {
         return None;
     }
     Some(String::from_utf8_lossy(bytes).lines().take(max_lines).collect::<Vec<_>>().join("\n"))
@@ -159,6 +163,17 @@ pub fn kind_of(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_byte_inside_the_window_marks_bytes_as_binary() {
+        let mut bytes = vec![b'a'; 100];
+        assert!(!looks_binary(&bytes, 50));
+        bytes[60] = 0;
+        assert!(!looks_binary(&bytes, 50));
+        assert!(looks_binary(&bytes, 61));
+        assert!(looks_binary(&bytes, 8192));
+        assert!(!looks_binary(b"", 8000));
+    }
     use crate::os::{self, Slash};
     use std::path::PathBuf;
 

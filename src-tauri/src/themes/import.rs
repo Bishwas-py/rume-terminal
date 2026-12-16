@@ -1,6 +1,10 @@
 type Rgb = [u8; 3];
 
-fn hex(s: &str) -> Option<Rgb> {
+pub(crate) fn is_dark(c: Rgb) -> bool {
+    (0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64) / 255.0 < 0.5
+}
+
+pub(crate) fn hex(s: &str) -> Option<Rgb> {
     let s = s.trim().trim_matches(['"', '\'']);
     let s = s.strip_prefix('#').or_else(|| s.strip_prefix("0x")).unwrap_or(s);
     if s.len() == 3 && s.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -93,7 +97,7 @@ pub fn theme_from(name: &str, text: &str) -> Option<String> {
         format!("#{:02x}{:02x}{:02x}", c(0), c(1), c(2))
     };
     let h = |c: Rgb| mix(c, c, 0.0);
-    let dark = (0.2126 * bg[0] as f64 + 0.7152 * bg[1] as f64 + 0.0722 * bg[2] as f64) / 255.0 < 0.5;
+    let dark = is_dark(bg);
     let accent = p.blue.or(p.cursor).unwrap_or(fg);
     let sel = mix(bg, fg, 0.12);
     Some(format!(
@@ -109,6 +113,18 @@ pub fn theme_from(name: &str, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_colors_parse_short_long_and_prefixed_and_tell_dark_from_light() {
+        assert_eq!(hex("#fff"), Some([255, 255, 255]));
+        assert_eq!(hex("0x1e1e2e"), Some([0x1e, 0x1e, 0x2e]));
+        assert_eq!(hex("\"#336699ff\""), Some([0x33, 0x66, 0x99]));
+        assert_eq!(hex("#12345"), None);
+        assert_eq!(hex("#zzzzzz"), None);
+        assert!(is_dark([0x1e, 0x1e, 0x2e]));
+        assert!(!is_dark([0xf5, 0xf5, 0xf7]));
+        assert!(is_dark([127, 127, 127]) && !is_dark([128, 128, 128]));
+    }
 
 
     fn has_all(css: &str, want: &[&str]) {
