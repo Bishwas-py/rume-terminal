@@ -1485,11 +1485,17 @@ mod tests {
     }
 
     #[test]
-    fn quick_questions_cannot_run_or_change_anything() {
-        let claude = answer_args("claude").join(" ");
+    fn quick_questions_can_look_things_up_but_never_change_anything() {
+        let args = answer_args("claude");
+        let claude = args.join(" ");
         let tools = claude.split("--tools ").nth(1).unwrap().split(' ').next().unwrap();
-        for bad in ["Bash", "Edit", "Write", "NotebookEdit", "Task"] {
+        for bad in ["Edit", "Write", "NotebookEdit", "Task"] {
             assert!(!tools.contains(bad), "{bad} in {tools}");
+        }
+        let allowed = args.iter().skip_while(|a| **a != "--allowedTools").nth(1).unwrap();
+        assert!(allowed.contains("Bash(git worktree list:*)") && allowed.contains("Bash(gh pr list:*)"), "{allowed}");
+        for broad in ["Bash(git:*)", "Bash(gh:*)", "Bash(*)", "Bash(git branch:*)", "Bash(git tag:*)", "Bash(git remote:*)", "Bash(git worktree:*)"] {
+            assert!(!allowed.split(',').any(|a| a == broad), "{broad} would let a quick question change things");
         }
         assert!(claude.starts_with("-p "));
         let codex = answer_args("codex");

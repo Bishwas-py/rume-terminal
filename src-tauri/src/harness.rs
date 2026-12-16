@@ -61,7 +61,8 @@ pub static ALL: &[Harness] = &[
         value_flags: &["--model", "--permission-mode", "--add-dir", "--settings", "--agent", "--mcp-config", "--fallback-model", "--allowedTools", "--disallowedTools", "-r", "--resume"],
         one_run_flags: &["--resume", "-r", "--continue", "-c", "--print", "-p"],
         ask: &["-p", "--model", "haiku", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"],
-        answer: &["-p", "--model", "haiku", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "WebSearch,WebFetch,Read,Grep,Glob"],
+        answer: &["-p", "--model", "haiku", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "WebSearch,WebFetch,Read,Grep,Glob,Bash",
+            "--allowedTools", "Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(git branch),Bash(git branch --list:*),Bash(git branch -a:*),Bash(git branch -r:*),Bash(git branch -v:*),Bash(git branch -vv:*),Bash(git branch --show-current),Bash(git worktree list:*),Bash(git remote -v),Bash(git rev-parse:*),Bash(git describe:*),Bash(git stash list:*),Bash(git tag --list:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh pr status:*),Bash(gh pr checks:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh repo view:*)"],
     },
     Harness {
         bin: "codex",

@@ -111,9 +111,9 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
         "Quick question from someone working in a {machine} terminal. Answer it.\n\
          Question: {query}\n\n\
          How to answer: plain English, two to four short lines, the answer first. \
-         No preamble, no recap, no headings, no lists. Use a technical word only when the answer cannot be said without it, \
-         and then say what it means in a few words. If the context below does not cover it, answer from what you know, \
-         or look it up if you can. You can only answer: never run, change or create anything.\n\
+         No preamble, no recap, no headings, and no lists unless they ask for a list of things. Use a technical word only when the answer cannot be said without it, \
+         and then say what it means in a few words. If the context below does not cover it, look it up: read files, \
+         or run read-only git and gh commands such as `git worktree list` or `gh pr list`. Never change or create anything.\n\
          Formatting: wrap file names and short code inside a sentence in `backticks`. Put a path, command or snippet \
          they would copy on its own line in a ``` block, never wrapped across lines. Bold the one most important phrase with **double stars**. Nothing else.\n\
          Words like \"this session\", \"current session\", \"active session\", \"this work\", \"this run\" or \"this\" mean \
