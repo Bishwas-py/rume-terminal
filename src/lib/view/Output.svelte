@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { shape, marks } from '$lib/shape';
+  import { shape, marks } from '$lib/view/shape';
   import { openLink } from '$lib/links';
   import { copier } from '$lib/copy.svelte';
 

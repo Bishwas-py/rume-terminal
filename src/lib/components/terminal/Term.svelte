@@ -8,7 +8,7 @@
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { wheelLines, wheelReport } from '$lib/wheel';
   import { resizer } from '$lib/resize';
-  import { wordAt } from '$lib/shape';
+  import { wordAt } from '$lib/view/shape';
   import { replay } from '$lib/restore';
   import { inside, joinRelative } from '$lib/paths';
   import '@xterm/xterm/css/xterm.css';

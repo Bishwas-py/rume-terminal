@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { prose } from '$lib/shape';
+  import { prose } from '$lib/view/shape';
   import { copier } from '$lib/copy.svelte';
 
   let { text }: { text: string } = $props();

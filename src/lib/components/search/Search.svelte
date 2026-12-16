@@ -3,9 +3,9 @@
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { digits } from '$lib/digits';
-  import Output from '$lib/Output.svelte';
-  import Prose from '$lib/Prose.svelte';
-  import { marks, opensFiles } from '$lib/shape';
+  import Output from '$lib/view/Output.svelte';
+  import Prose from '$lib/view/Prose.svelte';
+  import { marks, opensFiles } from '$lib/view/shape';
   import { isQuestion, recents, remembered, whenReady, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
   import { digitKey, keyOf, mod, os } from '$lib/os.svelte';
