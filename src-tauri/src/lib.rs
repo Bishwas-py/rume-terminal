@@ -9,6 +9,8 @@ mod intent;
 mod menu;
 mod os;
 mod paths;
+#[cfg(test)]
+mod perf_budgets;
 mod projects;
 mod screen_text;
 mod search;
