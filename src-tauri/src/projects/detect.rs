@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 #[tauri::command]
-pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<String>) -> Result<Vec<Child>, ()> {
+pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<String>) -> Result<Vec<Project>, ()> {
     let last = latest_per_folder(st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at)).chain(st.events.lock().unwrap().iter().map(|e| (e.folder.clone(), e.at))));
     off_main(move || {
         let roots: Vec<&Path> = roots.iter().map(Path::new).collect();
@@ -26,7 +26,7 @@ pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Child {
+pub struct Project {
     pub path: String,
     pub name: String,
     pub at: u64,
@@ -53,9 +53,9 @@ pub fn common_roots(home: &Path) -> Vec<PathBuf> {
         .filter(|p| crate::os::file_key(p).is_some_and(|id| seen.insert(id))).collect()
 }
 
-pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Child> {
+pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Project> {
     let mut seen = std::collections::HashSet::new();
-    let child = |p: PathBuf| Child {
+    let child = |p: PathBuf| Project {
         name: p.file_name().unwrap_or_default().to_string_lossy().into(),
         icon: icon_of(&p),
         at: mtime(&p),

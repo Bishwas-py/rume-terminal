@@ -116,20 +116,20 @@ pub(crate) fn stem(w: &str) -> &str {
     w
 }
 
-pub(crate) fn words(s: &str) -> Vec<String> {
+pub(crate) fn search_words(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
 // ponytail: word stems, no embeddings; fastembed and sqlite-vec when meaning matters more than words.
 pub fn search<'a>(items: &'a [Item], query: &str, limit: usize) -> Vec<&'a Item> {
-    let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str())).collect();
+    let q: Vec<String> = search_words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str())).collect();
     if q.is_empty() {
         return vec![];
     }
     let mut scored: Vec<(usize, &Item)> = items
         .iter()
         .map(|it| {
-            let hay = words(&format!("{} {} {}", it.title, it.sub, it.folder));
+            let hay = search_words(&format!("{} {} {}", it.title, it.sub, it.folder));
             let n = q.iter().filter(|w| hay.iter().any(|h| h == *w || stem(h) == stem(w))).count();
             (n, it)
         })

@@ -2,7 +2,7 @@ use crate::agents::asking::ask_harness;
 use crate::agents::{registry, transcript};
 use crate::os::{self, Shell, Slash};
 use crate::clock::{epoch_ms, now};
-use crate::expiring::Recent;
+use crate::expiring::Expiring;
 use crate::files::kind_of;
 use crate::paths::{expand, name_of};
 use crate::secrets::masked;
@@ -28,7 +28,7 @@ pub(crate) struct Asset {
 }
 
 pub(crate) fn procs_within(age: Duration) -> Vec<Proc> {
-    static CACHE: LazyLock<Mutex<Recent<Vec<Proc>>>> = LazyLock::new(Default::default);
+    static CACHE: LazyLock<Mutex<Expiring<Vec<Proc>>>> = LazyLock::new(Default::default);
     CACHE.lock().unwrap().get(Instant::now(), age, || os::procs()).clone()
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn shell_of(st: &App, id: &str) -> Option<u32> {
     st.sessions.lock().unwrap().get(id).and_then(|s| s.child.process_id())
 }
 
-fn clip(app: &AppHandle, text: String) -> Result<(), String> {
+fn copy_to_clipboard(app: &AppHandle, text: String) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     app.clipboard().write_text(text).map_err(|e| e.to_string())
 }
@@ -67,7 +67,7 @@ pub(crate) async fn copy_last_block(app: AppHandle, id: String) -> Result<usize,
         let reply = agent.live_transcript(&home(), pid).and_then(|t| transcript::last_reply(&t)).ok_or(format!("couldn't read {}'s last reply", agent.bin))?;
         let text = transcript::last_block(&reply).ok_or(format!("{}'s last reply has no code block", agent.bin))?;
         let lines = text.lines().count();
-        clip(&app, text)?;
+        copy_to_clipboard(&app, text)?;
         Ok(lines)
     })
     .await?
@@ -96,7 +96,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
 
 #[tauri::command]
 pub(crate) fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
-    clip(&app, text)
+    copy_to_clipboard(&app, text)
 }
 
 #[tauri::command]

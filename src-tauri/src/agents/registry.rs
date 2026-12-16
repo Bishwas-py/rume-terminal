@@ -135,8 +135,8 @@ pub fn newest_each(all: impl IntoIterator<Item = (String, Kept)>) -> HashMap<Str
     out
 }
 
-pub fn saved_in(home: &Path, folder: &str, n: usize) -> Vec<Saved> {
-    let mut all: Vec<Saved> = with_sessions(home).flat_map(|h| h.in_folder(home, folder, n)).collect();
+pub fn saved_in(home: &Path, folder: &str, n: usize) -> Vec<SessionFile> {
+    let mut all: Vec<SessionFile> = with_sessions(home).flat_map(|h| h.in_folder(home, folder, n)).collect();
     all.sort_by(|a, b| b.at.cmp(&a.at));
     all.truncate(n);
     all
@@ -178,7 +178,7 @@ pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
     procs.iter().find(|p| p.pid == front && front != shell)
 }
 
-pub struct Saved {
+pub struct SessionFile {
     pub id: String,
     pub file: PathBuf,
     pub title: Option<String>,
@@ -271,11 +271,11 @@ impl Harness {
         }).collect()
     }
 
-    pub fn in_folder(&self, home: &Path, folder: &str, n: usize) -> Vec<Saved> {
+    pub fn in_folder(&self, home: &Path, folder: &str, n: usize) -> Vec<SessionFile> {
         if let Store::Threads(_) = self.store {
             return self.threads(home, Some(folder)).into_iter().take(n).map(|(id, k, file)| {
                 let name = k.title.clone().or(k.first.clone()).unwrap_or_default();
-                Saved { id, file, title: k.title, name, at: k.at }
+                SessionFile { id, file, title: k.title, name, at: k.at }
             }).collect();
         }
         let Some(dir) = self.folder_dir(home, folder) else { return Vec::new() };
@@ -283,7 +283,7 @@ impl Harness {
         files.sort_by(|a, b| b.0.cmp(&a.0));
         files.into_iter().take(n).filter_map(|(at, file)| {
             let text = transcript::tail(&file)?;
-            Some(Saved { id: file.file_stem()?.to_string_lossy().into_owned(), title: transcript::session_title(&text), name: transcript::session_name(&text), at: epoch_ms(at), file })
+            Some(SessionFile { id: file.file_stem()?.to_string_lossy().into_owned(), title: transcript::session_title(&text), name: transcript::session_name(&text), at: epoch_ms(at), file })
         }).collect()
     }
 

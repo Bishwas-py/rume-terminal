@@ -19,7 +19,7 @@ pub(crate) struct Entry {
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-pub(crate) struct Saved {
+pub(crate) struct AppData {
     pub(crate) notes: Vec<String>,
     pub(crate) log: Vec<Entry>,
     pub(crate) folders: Vec<String>,
@@ -44,25 +44,25 @@ pub(crate) fn data_file(app: &AppHandle, name: &str) -> PathBuf {
     saved_path(app).with_file_name(name)
 }
 
-pub(crate) fn change_saved(app: &AppHandle, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
+pub(crate) fn change_saved(app: &AppHandle, f: impl FnOnce(&mut AppData)) -> Result<(), String> {
     let mut s = read_saved(app);
     f(&mut s);
     write_saved(app, &s)
 }
 
-pub(crate) fn read_saved(app: &AppHandle) -> Saved {
+pub(crate) fn read_saved(app: &AppHandle) -> AppData {
     parse_saved_on(os::WINDOWS, &std::fs::read_to_string(saved_path(app)).unwrap_or_default())
 }
 
-pub(crate) fn parse_saved_on(win: bool, json: &str) -> Saved {
-    let mut s: Saved = serde_json::from_str(json).unwrap_or_default();
+pub(crate) fn parse_saved_on(win: bool, json: &str) -> AppData {
+    let mut s: AppData = serde_json::from_str(json).unwrap_or_default();
     for p in s.folders.iter_mut().chain(s.roots.iter_mut()).chain(s.hidden.iter_mut()) {
         *p = os::slash_on(win, p);
     }
     s
 }
 
-pub(crate) fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
+pub(crate) fn write_saved(app: &AppHandle, s: &AppData) -> Result<(), String> {
     std::fs::write(saved_path(app), serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 

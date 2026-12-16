@@ -7,13 +7,13 @@ use crate::projects::statements::{said_path, Said};
 use crate::state::App;
 use crate::storage::activity::{activity_path, relink_lines};
 use crate::storage::app_files::{rename_in_json_map, rename_key};
-use crate::storage::saved::{change_saved, Saved};
+use crate::storage::saved::{change_saved, AppData};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
-pub(crate) fn relink(app: &AppHandle, st: &App, saved: &mut Saved, old: &str, new: &str) {
+pub(crate) fn relink(app: &AppHandle, st: &App, saved: &mut AppData, old: &str, new: &str) {
     for p in saved.folders.iter_mut().chain(saved.roots.iter_mut()).filter(|p| *p == old) {
         *p = new.to_string();
     }

@@ -2,7 +2,7 @@ use crate::agents::registry;
 use crate::clock::{epoch_ms, DAY_MS, HOUR_MS};
 use crate::os::{slash, Slash};
 use crate::paths::{dir_entries, home, name_of, path_slug};
-use crate::search::{stem, words, FILLER};
+use crate::search::{search_words, stem, FILLER};
 use crate::short_text::one_line;
 use crate::state::App;
 use crate::system::process::{alive, off_main};
@@ -149,7 +149,7 @@ pub fn recent_sessions(kept: &HashMap<String, Kept>, n: usize) -> Vec<(String, S
 }
 
 pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &str, n: usize) -> Vec<SessionHit> {
-    let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::agents::registry::is_agent(w)).collect();
+    let q: Vec<String> = search_words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::agents::registry::is_agent(w)).collect();
     if q.is_empty() {
         return vec![];
     }
@@ -160,17 +160,17 @@ pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &st
     }
     let orphans: Vec<SessionHit> = kept.iter()
         .filter(|(s, k)| !groups.contains_key(s.as_str()) && !k.folder.is_empty())
-        .filter(|(_, k)| q.iter().all(|x| has(&words(&format!("{} {} {}", name_of(&k.folder), k.title.as_deref().unwrap_or(""), k.first.as_deref().unwrap_or(""))), x)))
+        .filter(|(_, k)| q.iter().all(|x| has(&search_words(&format!("{} {} {}", name_of(&k.folder), k.title.as_deref().unwrap_or(""), k.first.as_deref().unwrap_or(""))), x)))
         .map(|(s, k)| SessionHit { harness: k.harness.clone(), folder: k.folder.clone(), session: s.clone(), said: k.first.clone().unwrap_or_default(), title: k.title.clone(), at: k.at })
         .collect();
     let mut hits: Vec<(bool, SessionHit)> = groups.into_iter().filter_map(|(session, list)| {
         let folder = &list[0].folder;
         let k = kept.get(session)?;
         let title = k.title.clone();
-        let named = words(&format!("{} {}", name_of(folder), title.as_deref().unwrap_or("")));
+        let named = search_words(&format!("{} {}", name_of(folder), title.as_deref().unwrap_or("")));
         let mut hay = named.clone();
         let said: Vec<(usize, &Prompt)> = list.iter().map(|p| {
-            let w = words(&p.text);
+            let w = search_words(&p.text);
             hay.extend(w.iter().cloned());
             (q.iter().filter(|x| has(&w, x)).count(), *p)
         }).collect();

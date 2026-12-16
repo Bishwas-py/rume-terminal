@@ -1,4 +1,4 @@
-use crate::expiring::Recent;
+use crate::expiring::Expiring;
 use crate::git::git_in;
 use crate::paths::mtime;
 use crate::system::process::off_main;
@@ -59,7 +59,7 @@ pub(crate) async fn write_file(path: String, text: String) -> Result<(), String>
 type Listed = (String, Vec<(String, u64)>);
 
 pub(crate) fn project_files(dir: &str) -> Listed {
-    static CACHE: LazyLock<Mutex<HashMap<String, Recent<Listed>>>> = LazyLock::new(Default::default);
+    static CACHE: LazyLock<Mutex<HashMap<String, Expiring<Listed>>>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap();
     cache.entry(dir.to_string()).or_default().get(Instant::now(), Duration::from_secs(15), || {
         let top = git_in(Path::new(dir))(&["rev-parse", "--show-toplevel"]).trim().to_string();

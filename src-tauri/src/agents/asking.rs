@@ -18,7 +18,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use tauri::State;
 
-pub(crate) fn harness() -> String {
+pub(crate) fn default_agent() -> String {
     registry::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())
 }
 

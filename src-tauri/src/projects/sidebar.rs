@@ -1,4 +1,4 @@
-use crate::agents::asking::harness;
+use crate::agents::asking::default_agent;
 use crate::agents::sessions::{kept_sessions, read_histories};
 use crate::clock::now;
 use crate::os::Slash;
@@ -59,7 +59,7 @@ pub(crate) fn load(app: AppHandle, st: State<App>) -> Loaded {
     let (recent, prompts, stamps) = read_histories();
     *st.history_at.lock().unwrap() = stamps;
     *st.prompts.lock().unwrap() = prompts;
-    let agent = harness();
+    let agent = default_agent();
     let warm = app.clone();
     std::thread::spawn(move || { kept_sessions(&warm.state::<App>()); });
     let activity = std::fs::read_to_string(activity_path(&app)).unwrap_or_default();
@@ -133,7 +133,7 @@ pub(crate) fn load(app: AppHandle, st: State<App>) -> Loaded {
         f.said = said.get(&f.path).map(|s| s.text.clone());
         f.pinned = saved.folders.contains(&f.path);
     }
-    Loaded { folders, log: saved.log, harness: harness(), indexed: saved.indexed, settings: saved.settings, moved }
+    Loaded { folders, log: saved.log, harness: default_agent(), indexed: saved.indexed, settings: saved.settings, moved }
 }
 
 #[tauri::command]

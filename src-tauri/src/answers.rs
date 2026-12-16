@@ -43,12 +43,12 @@ fn said(text: String, folder: Option<&str>) -> Option<Answer> {
     Some(Answer { text, folder: folder.map(String::from) })
 }
 
-fn clip(s: &str, n: usize) -> String {
+fn shorten(s: &str, n: usize) -> String {
     if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() }
 }
 
 fn quote_clip(s: &str, n: usize) -> String {
-    format!("\"{}\"", clip(s, n))
+    format!("\"{}\"", shorten(s, n))
 }
 
 fn ext(path: &str) -> String {
@@ -167,7 +167,7 @@ fn tally<K: std::hash::Hash + Ord>(items: impl IntoIterator<Item = K>) -> Vec<(K
 
 fn latest(k: &Known, folder: Option<&str>) -> Option<(String, u64, String)> {
     let runs = k.events.iter().filter(|e| e.cmd.is_some()).map(|e| (e.folder.clone(), e.at, format!("ran {}", e.cmd.clone().unwrap_or_default())));
-    let asks = k.prompts.iter().map(|p| (p.folder.clone(), p.at, format!("asked \"{}\"", clip(&p.text, 90))));
+    let asks = k.prompts.iter().map(|p| (p.folder.clone(), p.at, format!("asked {}", quote_clip(&p.text, 90))));
     runs.chain(asks).filter(|(f, _, _)| folder.is_none_or(|x| x == f)).max_by_key(|(_, at, _)| *at)
 }
 
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn a_quoted_prompt_is_clipped_inside_its_quotes() {
         assert_eq!(quote_clip("fix the login page", 100), "\"fix the login page\"");
-        assert_eq!(quote_clip("fix the login page", 7), format!("\"{}\"", clip("fix the login page", 7)));
+        assert_eq!(quote_clip("fix the login page", 7), format!("\"{}\"", shorten("fix the login page", 7)));
     }
 
     #[test]
