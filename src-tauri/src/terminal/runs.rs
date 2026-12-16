@@ -8,6 +8,7 @@ use crate::short_text::one_line;
 use crate::storage::saved::data_file;
 use crate::system::process::{off_main, stdout};
 use crate::system::programs::in_shell;
+use crate::terminal::steps::{marked, step_outputs, steps_of, unmarked, Step};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -49,6 +50,7 @@ pub(crate) struct RunOut {
     done: bool,
     ok: bool,
     output: String,
+    steps: Vec<Step>,
 }
 
 #[tauri::command]
@@ -89,11 +91,12 @@ pub(crate) fn stop_run(app: AppHandle, st: State<'_, App>, key: String) {
 pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, folder: String) -> Result<RunOut, String> {
     let folder = or_home(folder);
     let key = run_key(&folder, &cmd);
+    let steps = if os::WINDOWS { vec![cmd.as_str()] } else { steps_of(&cmd) };
     let view = {
         let st = app.state::<App>();
         let mut runs = st.runs.lock().unwrap();
         if let Some(r) = runs.get_mut(&key).and_then(|r| r.is_live().then_some(r)) {
-            return Ok(RunOut { run: r.view.clone(), already: true, done: false, ok: true, output: String::new() });
+            return Ok(RunOut { run: r.view.clone(), already: true, done: false, ok: true, output: String::new(), steps: Vec::new() });
         }
         let dir = data_file(&app, "runs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -102,7 +105,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
         let log = dir.join(format!("{id}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
-        let child = os::own_group(in_shell(&cmd).current_dir(&folder))
+        let child = os::own_group(in_shell(&marked(&steps)).current_dir(&folder))
             .stdin(std::process::Stdio::null()).stdout(out).stderr(err).spawn().map_err(|e| e.to_string())?;
         let title = if title.trim().is_empty() { cmd.clone() } else { title.trim().to_string() };
         let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.slash(), doing: String::new() };
@@ -148,8 +151,9 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
         });
     }
     let text = std::fs::read_to_string(&view.log).unwrap_or_default();
-    let output = last_lines(&text, 12);
-    Ok(RunOut { run: view, already: false, done: status.is_some(), ok: status.unwrap_or(true), output })
+    let output = last_lines(&unmarked(&text), 12);
+    let steps = if status.is_some() { step_outputs(&steps, &text, |t| last_lines(t, 12)) } else { Vec::new() };
+    Ok(RunOut { run: view, already: false, done: status.is_some(), ok: status.unwrap_or(true), output, steps })
 }
 
 pub fn run_key(folder: &str, cmd: &str) -> String {
@@ -157,7 +161,7 @@ pub fn run_key(folder: &str, cmd: &str) -> String {
 }
 
 pub fn live_line(log_tail: &str, lsof: &str, home: &str, is_dir: impl Fn(&str) -> bool) -> String {
-    if let Some(l) = log_tail.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+    if let Some(l) = unmarked(log_tail).lines().rev().map(str::trim).find(|l| !l.is_empty()) {
         return l.chars().take(160).collect();
     }
     lsof.lines().filter_map(|l| l.strip_prefix('n')).filter(|p| (p.starts_with('/') || p.get(1..3) == Some(":/")) && !p.starts_with("/dev") && is_dir(p)).last()
@@ -197,6 +201,7 @@ mod tests {
     fn a_running_job_shows_its_last_line_or_the_folder_it_is_in() {
         let dir = |p: &str| p.starts_with("/u/Library") || p == "/u";
         assert_eq!(live_line("cloning…\n42%\n\n", "", "/u", dir), "42%");
+        assert_eq!(live_line("step one\n\u{1e}\n", "", "/u", dir), "step one");
         assert_eq!(live_line("", "p12\nn/u\nn/dev/null\nn/u/Library/Caches/x.db\nn/u/Library/Caches", "/u", dir), "in ~/Library/Caches");
         assert_eq!(live_line("", "p12\nn/dev/null", "/u", dir), "");
         assert_eq!(live_line("", "n/u2", "/u", |_| true), "in /u2");

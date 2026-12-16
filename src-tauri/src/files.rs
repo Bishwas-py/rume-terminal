@@ -2,6 +2,7 @@ use crate::expiring::Expiring;
 use crate::git::git_in;
 use crate::paths::mtime;
 use crate::system::process::off_main;
+use crate::terminal::steps::unmarked;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -100,7 +101,7 @@ pub(crate) fn read_log(path: String, from: u64) -> Result<(String, u64), String>
     f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     f.take(1 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
+    Ok((unmarked(&String::from_utf8_lossy(&buf)), start + buf.len() as u64))
 }
 
 pub fn looks_binary(bytes: &[u8], window: usize) -> bool {
@@ -177,6 +178,8 @@ mod tests {
         let (text, end) = read_log(p.clone(), 0).unwrap();
         assert_eq!((text.len(), end), (64 * 1024, big.len() as u64));
         assert!(read_log(d.path().join("none").to_string_lossy().into_owned(), 0).is_err());
+        std::fs::write(&p, "step one\n\u{1e}\nstep two\n").unwrap();
+        assert_eq!(read_log(p.clone(), 0), Ok(("step one\nstep two\n".into(), 20)), "step marks never show");
     }
 
     #[test]
