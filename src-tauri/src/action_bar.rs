@@ -27,7 +27,8 @@ pub(crate) async fn command_for(request: String, folder: String, projects: Vec<S
              If it means finding earlier work inside the app (a Claude session or conversation, a prompt, a note, a file), reply exactly: FIND <the few words to search for>\n\
              Otherwise reply one {sh} command that does it, run from {folder}. {launch}\n\
              Read the folder's current state below and include every step the request needs to succeed from that state, \
-             chained with &&. Where a step needs words (a message, a name), write real ones from the actual content.\n\n\
+             chained with &&. Where a step needs words (a message, a name), write real ones from the actual content. \
+             When a tool can print machine readable output (JSON, porcelain, a format flag), ask it for that.\n\n\
              The folder right now:\n{here}\n\n\
              {seen}\
              Their projects, most recent first:\n{list}\n\

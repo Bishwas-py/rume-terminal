@@ -25,6 +25,7 @@ mod terminal;
 #[cfg(test)]
 mod test_folders;
 mod themes;
+mod view;
 
 use os::Slash;
 use paths::home;

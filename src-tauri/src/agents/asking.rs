@@ -13,6 +13,7 @@ use crate::paths::{dir_entries, home, or_home};
 use crate::secrets::masked;
 use crate::state::App;
 use crate::system::process::{off_main, stdout_or_stderr};
+use crate::view::{reply, Reply};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -118,7 +119,7 @@ pub(crate) struct Tab {
 }
 
 pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], prompts: &[String], doing: &str, tab: &Tab) -> String {
-    let machine = os::MACHINE;
+    let (machine, schema) = (os::MACHINE, crate::view::schema());
     let mut p = format!(
         "Quick question from someone working in a {machine} terminal. Answer it.\n\
          Question: {query}\n\n\
@@ -128,6 +129,8 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
          or run read-only git and gh commands such as `git worktree list` or `gh pr list`. Never change or create anything.\n\
          Formatting: wrap file names and short code inside a sentence in `backticks`. Put a path, command or snippet \
          they would copy on its own line in a ``` block, never wrapped across lines. Bold the one most important phrase with **double stars**. Nothing else.\n\
+         When the answer is several things that share fields, the fields of one thing, or a list they asked for, you may instead reply with only \
+         {schema} Nothing around it, and give each value its kind.\n\
          Words like \"this session\", \"current session\", \"active session\", \"this work\", \"this run\" or \"this\" mean \
          the active tab below, not the folder as a whole.\n\n"
     );
@@ -161,7 +164,7 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
 }
 
 #[tauri::command]
-pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: String, harness: String, doing: String, tab: String, screen: String) -> Result<String, String> {
+pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: String, harness: String, doing: String, tab: String, screen: String) -> Result<Reply, String> {
     let folder = or_home(folder);
     let cmds = commands_in(&st.events.lock().unwrap(), &folder, 8);
     let prompts = prompts_in(&st.prompts.lock().unwrap(), &folder, 3, 200);
@@ -177,6 +180,7 @@ pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: St
         ask_only(&harness, &qq_prompt(&query, &format!("{} ({})", name_of(&folder), dir.display()), &here, &cmds, &prompts, &doing, &active), &dir)
     })
     .await?
+    .map(reply)
 }
 
 async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Result<String, String> {
@@ -263,6 +267,7 @@ mod tests {
         }
         assert!(p.find("epoch 3/10").unwrap() < p.find("branch main").unwrap(), "the active tab comes before the folder");
         assert!(p.contains("plain English") && p.contains("two to four"));
+        assert!(p.contains(&crate::view::schema()), "the model may answer in a view");
         let bare = qq_prompt("what is a mutex", "~", "", &[], &[], "", &Tab::default());
         assert!(!bare.contains("Recent commands") && !bare.contains("Last prompts") && !bare.contains("On its screen"));
     }
