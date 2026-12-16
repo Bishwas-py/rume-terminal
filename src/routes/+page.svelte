@@ -18,7 +18,8 @@
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
-  import { caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, untilde } from '$lib/os.svelte';
+  import { caps, digitKey, isKeyLabel, keyFor, keyOf, os, slash, tilde, untilde } from '$lib/os.svelte';
+  import { clampIndex, wrapIndex } from '$lib/list-index';
   import { base, ownerOf, parentOf, projectAt } from '$lib/paths';
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
@@ -86,7 +87,7 @@
     else if (e.key === 'Enter') handOver();
     else if (choices?.length) {
       const i = choices.findIndex((c) => c.key === chosen);
-      chosen = choices[Math.min(choices.length - 1, Math.max(0, i + (e.key === 'ArrowUp' ? -1 : 1)))].key;
+      chosen = choices[clampIndex(i + (e.key === 'ArrowUp' ? -1 : 1), choices.length)].key;
       requestAnimationFrame(() => document.querySelector('.sessions .on')?.scrollIntoView({ block: 'nearest' }));
     }
     return true;
@@ -538,7 +539,7 @@
     e.preventDefault();
     const all = [...(ctxEl?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
-    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
+    all[wrapIndex(i, e.key === 'ArrowDown' ? 1 : -1, all.length)]?.focus();
   }
 
   async function folderMenu(e: MouseEvent, f: Folder) {
@@ -644,8 +645,7 @@
 
   function cycle(d: number) {
     if (!order.length) return;
-    const i = order.indexOf(sid);
-    show(order[(i + d + order.length) % order.length]);
+    show(order[wrapIndex(order.indexOf(sid), d, order.length)]);
   }
 
   function register(id: string, api: TermApi | null) {
@@ -894,7 +894,7 @@
     if (!p?.length || ['Shift', 'Meta', 'Control', 'Alt', 'CapsLock'].includes(e.key) || e.metaKey) return false;
     if (e.type !== 'keydown') return OWN.includes(e.key);
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      pickAt = (pickAt + (e.key === 'ArrowUp' ? p.length - 1 : 1)) % p.length;
+      pickAt = wrapIndex(pickAt, e.key === 'ArrowUp' ? -1 : 1, p.length);
       return true;
     }
     if (e.key === 'Enter') {
@@ -1177,7 +1177,7 @@
     stepped = Date.now();
     if (!navHover) hold(1500);
     const i = list.findIndex((f) => f.path === current);
-    const next = i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(Math.max(i + d, 0), list.length - 1);
+    const next = i < 0 ? (d > 0 ? 0 : list.length - 1) : clampIndex(i + d, list.length);
     select(list[next].path);
   }
 
@@ -1529,7 +1529,7 @@
               {#each tabs[f.path] as t, i (t)}
                 {@const s = sess[t]}
                 {@const tell = tellOf(t)}
-                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>
+                <button class="sess" class:on={t === sid} onclick={() => show(t)} title={(f.path === current && digitKey(i)) || undefined}>
                   <span class="dim">{i + 1}</span>
                   <span class="clip">{#if tell}<span class="tell" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>●</span>{/if}{logs[t] || readers[t] ? titles[t] : names[t] ?? os.shell}</span>
                   <span class="tiny" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>{tell === 'waiting' ? 'waiting on you' : tell ?? (s ? stateText(s) : '')}</span>
@@ -1553,7 +1553,7 @@
               style:transform={tabShift(i) ? `translateX(${tabShift(i)}px)` : undefined}
               onpointerdown={(e) => grabTab(e, i)} onpointermove={dragTab} onpointerup={dropTab} onpointercancel={dropTab}
               onmousedown={(e) => e.button === 1 && e.preventDefault()} onauxclick={(e) => e.button === 1 && closeTab(t)}>
-              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? `${i < 9 ? keyOf(`tab_${i + 1}`) + '  ' : ''}${nameOf(folderOf(t))}` : i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? os.shell}</span></button>
+              <button role="tab" aria-selected={t === sid} onclick={() => show(t)} title={settings.combined_tabs ? [digitKey(i), nameOf(folderOf(t))].filter(Boolean).join('  ') : digitKey(i) || undefined}>{i + 1} {#if icon}<img class="tabicon" src={src(icon)} alt="" />{/if}{#if readers[t]}<span class="ficon">{@html fileIcon(readers[t])}</span>{/if}<span class="tabname">{names[t] ?? titles[t] ?? os.shell}</span></button>
               <button class="x" onclick={() => closeTab(t)} aria-label="Close tab" title={keyOf('close_tab')}>×</button>
             </span>
           {/each}

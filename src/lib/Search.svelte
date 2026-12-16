@@ -8,7 +8,8 @@
   import { marks, opensFiles } from '$lib/shape';
   import { isQuestion, recents, remembered, whenReady, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
-  import { keyOf, mod, os } from '$lib/os.svelte';
+  import { digitKey, keyOf, mod, os } from '$lib/os.svelte';
+  import { clampIndex, wrapIndex } from '$lib/list-index';
   import { base, isAbs, joinRelative } from '$lib/paths';
 
   export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
@@ -299,23 +300,23 @@
       return setScope(twice);
     }
     tapped = { key: e.key, at: Date.now() };
-    if (scopes.length && ['Enter', 'Tab', ' '].includes(e.key)) { e.preventDefault(); return setScope(scopes[Math.min(active, scopes.length - 1)]); }
-    if (scopes.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : scopes.length - 1)) % scopes.length; return; }
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    if (scopes.length && ['Enter', 'Tab', ' '].includes(e.key)) { e.preventDefault(); return setScope(scopes[clampIndex(active, scopes.length)]); }
+    if (scopes.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); active = wrapIndex(active, step, scopes.length); return; }
     if (e.key === 'Backspace' && !q && scope) { e.preventDefault(); return setScope(null); }
-    if (unsure.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); active = (active + (e.key === 'ArrowDown' ? 1 : unsure.length - 1)) % unsure.length; return; }
-    if (unsure.length && e.key === 'Enter') { e.preventDefault(); return void meant(unsure[Math.min(active, unsure.length - 1)].id); }
+    if (unsure.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); active = wrapIndex(active, step, unsure.length); return; }
+    if (unsure.length && e.key === 'Enter') { e.preventDefault(); return void meant(unsure[clampIndex(active, unsure.length)].id); }
     if (e.key === 'Tab' && !e.shiftKey && results[0]?.kind === 'do') { e.preventDefault(); return pick(results[0]); }
     if (offers.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      const n = offers.length;
-      sayAt = e.key === 'ArrowDown' ? (sayAt + 1) % n : sayAt <= 0 ? n - 1 : sayAt - 1;
+      sayAt = sayAt < 0 && step < 0 ? offers.length - 1 : wrapIndex(sayAt, step, offers.length);
       q = offers[sayAt].text;
       tick().then(() => document.querySelector('.say.active')?.scrollIntoView({ block: 'nearest' }));
       return;
     }
     if (e.key === 'Escape' && resume) { e.preventDefault(); resume = null; }
     else if (e.key === 'Escape') { e.preventDefault(); onclose(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, results.length - 1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); active = clampIndex(active + 1, results.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); }
     else if (e.key === 'Enter' && scope === 'project') { e.preventDefault(); if (results[active]) onpick(results[active]); }
     else if (e.key === 'Enter' && mod(e) && results[active]) pick(results[active]);
@@ -368,7 +369,7 @@
   <div class="list">
     {#each scopes as k, i (k)}
       <button class="row" class:active={i === active} class:off={!!off(k)} disabled={!!off(k)} onmouseenter={() => (active = i)} onclick={() => setScope(k)}>
-        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || (HINT[k] ?? `only ${k}s`)}</span><span class="dim small key">{keyOf(`tab_${i + 1}`)}</span>
+        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || (HINT[k] ?? `only ${k}s`)}</span><span class="dim small key">{digitKey(i)}</span>
       </button>
     {/each}
     {#each shown ? [] : results as r, i (r.kind + r.title + r.folder + i)}
@@ -380,7 +381,7 @@
           <span class="clip dim small">{r.sub || name(r.folder)}</span>
         </span>
         {#if !empty}<span class="dim small">{r.kind === 'do' ? 'try' : r.kind}</span>{/if}
-        <span class="dim small key">{i < 9 ? keyOf(`tab_${i + 1}`) : ''}</span>
+        <span class="dim small key">{digitKey(i)}</span>
       </button>
     {/each}
     {#if unsure.length}
@@ -390,7 +391,7 @@
           <span class="blank hash">?</span>
           <span class="grow">{u.say}</span>
           <span class="dim small">Rume remembers your words</span>
-          <span class="dim small key">{keyOf(`tab_${i + 1}`)}</span>
+          <span class="dim small key">{digitKey(i)}</span>
         </button>
       {/each}
     {/if}

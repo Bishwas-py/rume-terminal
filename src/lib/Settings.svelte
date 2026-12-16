@@ -1,7 +1,8 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { digits } from '$lib/digits';
-  import { keyOf } from '$lib/os.svelte';
+  import { digitKey, keyOf } from '$lib/os.svelte';
+  import { wrapIndex } from '$lib/list-index';
   import { textSize } from '$lib/zoom';
 
   export type Settings = { see_through: number; font_size: number; panel_size: number; fit_screen: boolean; screen_sizes: Record<string, { font_size: number; panel_size: number }>; font: string; suggest_on_open: boolean; prompt_row: boolean; combined_tabs: boolean; ai: boolean; bg: string };
@@ -28,7 +29,7 @@
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onchange({ ...settings, [k]: v });
   const size = $derived(settings.font_size || 13);
   const panel = $derived(settings.panel_size || 100);
-  const step = <T,>(list: T[], now: T, d: number) => list[(list.indexOf(now) + d + list.length) % list.length];
+  const step = <T,>(list: T[], now: T, d: number) => list[wrapIndex(list.indexOf(now), d, list.length)];
 
   const themes = $derived(all.filter((t) => t !== 'tint'));
   let colors = $state<[string, string, string][]>([]);
@@ -59,7 +60,7 @@
   function key(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey) return;
     const k = e.key;
-    if (k === 'ArrowDown' || k === 'ArrowUp') at = (at + (k === 'ArrowDown' ? 1 : ROWS.length - 1)) % ROWS.length;
+    if (k === 'ArrowDown' || k === 'ArrowUp') at = wrapIndex(at, k === 'ArrowDown' ? 1 : -1, ROWS.length);
     else if (k === 'ArrowLeft' || k === 'ArrowRight') ROWS[at].change(k === 'ArrowRight' ? 1 : -1);
     else if (k === 'Enter' || k === ' ') ROWS[at].change(1);
     else return;
@@ -120,7 +121,7 @@
             <span class="dim">{found === undefined ? 'checking…' : found ? '' : 'none found, Rume works offline'}</span>
           {/if}
         </span>
-        <span class="dim key">{i < 9 ? keyOf(`tab_${i + 1}`) : ''}</span>
+        <span class="dim key">{digitKey(i)}</span>
       </div>
     {/each}
   </div>

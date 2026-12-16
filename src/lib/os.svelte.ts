@@ -13,6 +13,7 @@ export const os = $state<Platform>({ win, pc, home: '', machine: pc ? 'PC' : 'Ma
 invoke<Platform>('platform').then((v) => Object.assign(os, v)).catch(() => {});
 
 export const keyOf = (id: string) => p.keyLabel(os.pc, os.keys[id] ?? '');
+export const digitKey = (i: number) => (i < 9 ? keyOf(`tab_${i + 1}`) : '');
 export const keyLabel = (accel: string) => p.keyLabel(os.pc, accel);
 export const caps = (label: string) => p.caps(os.pc, label);
 export const isKeyLabel = (text: string) => p.isKeyLabel(os.pc, text);
