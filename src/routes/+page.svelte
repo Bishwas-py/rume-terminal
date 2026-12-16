@@ -22,7 +22,7 @@
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, working } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, tabState, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -447,13 +447,17 @@
   }
 
   let names = $state<Record<string, string>>({});
+  let busy = $state<Record<string, boolean>>({});
   const agentPid: Record<string, number> = {};
+  const heard: Record<string, number> = {};
+  const tellOf = (id: string) => tabState({ busy: !!busy[id], agent: !!agentPid[id], quiet: now - (heard[id] ?? 0), waiting: sess[id]?.state === 'waiting' });
   async function readNames() {
     const ids = Object.values(tabs).flat().filter((id) => !logs[id] && !readers[id]);
     if (!ids.length) return;
-    const got = await invoke<Record<string, { pid: number | null; name: string; session: string | null }>>('tab_names', { ids, ai: agent ?? '' }).catch(() => ({}));
+    const got = await invoke<Record<string, { pid: number | null; name: string; session: string | null; busy: boolean }>>('tab_names', { ids, ai: agent ?? '' }).catch(() => ({}));
     for (const [id, r] of Object.entries(got)) {
       if (names[id] !== r.name) names[id] = r.name;
+      if (busy[id] !== r.busy) busy[id] = r.busy;
       if (r.pid) agentPid[id] = r.pid;
       else delete agentPid[id];
       if (r.session) chats[id] = r.session;
@@ -1353,6 +1357,7 @@
       }
       // before any terminal opens, so none of a shell's first output is missed
       offs.push(await listen<[string, string, number]>('pty', ({ payload: [id, data, bytes] }) => {
+        heard[id] = Date.now();
         const parsed = () => invoke('pty_parsed', { id, bytes }).catch(() => {});
         if (!terms[id]) parsed();
         terms[id]?.write(data, () => {
@@ -1523,10 +1528,11 @@
             {#if !settings.combined_tabs && (tabs[f.path]?.length ?? 0) > 1}
               {#each tabs[f.path] as t, i (t)}
                 {@const s = sess[t]}
+                {@const tell = tellOf(t)}
                 <button class="sess" class:on={t === sid} onclick={() => show(t)} title={f.path === current && i < 9 ? keyOf(`tab_${i + 1}`) : undefined}>
                   <span class="dim">{i + 1}</span>
-                  <span class="clip">{logs[t] || readers[t] ? titles[t] : names[t] ?? os.shell}</span>
-                  <span class="tiny" class:waiting={s?.state === 'waiting'} class:running={s?.state === 'running'}>{s ? stateText(s) : ''}</span>
+                  <span class="clip">{#if tell}<span class="tell" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>●</span>{/if}{logs[t] || readers[t] ? titles[t] : names[t] ?? os.shell}</span>
+                  <span class="tiny" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>{tell === 'waiting' ? 'waiting on you' : tell ?? (s ? stateText(s) : '')}</span>
                 </button>
               {/each}
             {/if}
@@ -1850,6 +1856,7 @@
   .sess { width: 100%; display: grid; grid-template-columns: 2ch 1fr auto; gap: 6px; align-items: baseline; padding: 2px 8px 2px 32px; border-radius: var(--r); text-align: left; }
   .sess:hover { background: var(--soft); }
   .sess.on { background: var(--sel); }
+  .tell { margin-right: 1ch; color: var(--dim); font-size: 9px; vertical-align: 2px; }
   .folder img, .noicon { width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0; margin-top: 2px; object-fit: cover; text-align: center; }
   .noicon :global(svg) { display: block; width: 14px; height: 14px; margin: 1px; }
   .folder.live b::after { content: ' ●'; color: var(--ok); font-size: 9px; vertical-align: 2px; }

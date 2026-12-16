@@ -86,6 +86,7 @@ pub(crate) struct Named {
     agent: Option<String>,
     name: String,
     session: Option<String>,
+    busy: bool,
 }
 
 fn cwd_of(pid: u32) -> Option<String> {
@@ -105,7 +106,7 @@ fn agent_named(h: &'static harness::Harness, pid: u32, secs: u64, folder: &str) 
         let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64).saturating_sub((secs + 1) * 1000);
         h.live_thread(&home(), &cwd_of(pid).unwrap_or_else(|| folder.into()), started).map_or((None, None), |(id, name)| (name, Some(id)))
     };
-    Named { pid: Some(pid), agent: Some(h.bin.into()), name: name.unwrap_or_else(|| h.bin.into()), session }
+    Named { pid: Some(pid), agent: Some(h.bin.into()), name: name.unwrap_or_else(|| h.bin.into()), session, busy: true }
 }
 
 pub(crate) fn run_label(cmd: &str, secs: u64, ai: &str, folder: &str) -> String {
@@ -135,12 +136,13 @@ pub(crate) fn run_label(cmd: &str, secs: u64, ai: &str, folder: &str) -> String 
 
 pub(crate) fn name_tab(procs: &[core::Proc], shell: u32, folder: &str, ai: &str) -> Option<Named> {
     let me = procs.iter().find(|p| p.pid == shell)?;
-    Some(match (harness::under(procs, shell), harness::foreground(procs, shell)) {
+    let named = match (harness::under(procs, shell), harness::foreground(procs, shell)) {
         (Some((h, pid)), _) => agent_named(h, pid, procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.secs), folder),
         (None, Some(front)) => Named { name: run_label(&front.cmd, front.secs, ai, folder), ..Default::default() },
         // an idle shell is named for itself (bash), not its arguments (Rume's own startup file)
         (None, None) => Named { name: Shell::label(core::prog(&me.cmd)), ..Default::default() },
-    })
+    };
+    Some(Named { busy: harness::running(procs, shell).is_some(), ..named })
 }
 
 #[tauri::command]

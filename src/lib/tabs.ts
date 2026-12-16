@@ -2,6 +2,12 @@ export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((i
 
 export const working = ({ agent, quiet, waiting }: { agent: boolean; quiet: number; waiting: boolean }) => !agent || waiting || quiet < 3000;
 
+export function tabState(t: { busy: boolean; agent: boolean; quiet: number; waiting: boolean }) {
+  if (!t.busy) return null;
+  if (t.waiting) return 'waiting';
+  return working(t) ? 'running' : 'idle';
+}
+
 export function picksTop({ atPrompt, top, height, count, screenH }: { atPrompt: boolean; top: number; height: number; count: number; screenH: number }) {
   if (!atPrompt || !count) return null;
   const tall = (count + 1) * height;
