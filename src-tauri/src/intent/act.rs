@@ -63,8 +63,12 @@ fn risky(cmd: impl Into<String>) -> Act {
     Act::Run { cmd: cmd.into(), risky: true }
 }
 
+fn trim_token(w: &str) -> &str {
+    w.trim_matches(|c: char| ",;!?\"'()".contains(c)).trim_end_matches('.')
+}
+
 pub(crate) fn tokens(text: &str) -> Vec<String> {
-    text.to_lowercase().split_whitespace().map(|w| w.trim_matches(|c: char| ",;!?\"'()".contains(c)).trim_end_matches('.').to_string()).filter(|w| !w.is_empty()).collect()
+    text.to_lowercase().split_whitespace().map(|w| trim_token(w).to_string()).filter(|w| !w.is_empty()).collect()
 }
 
 fn ref_name(s: &str) -> bool {
@@ -84,7 +88,7 @@ fn is_local(link: &str) -> bool {
 }
 
 fn url_in(text: &str) -> Option<String> {
-    text.split_whitespace().map(|w| w.trim_matches(|c: char| ",;!?\"'()".contains(c)).trim_end_matches('.')).find(|w| {
+    text.split_whitespace().map(trim_token).find(|w| {
         w.contains("://") || (w.contains('.') && !w.starts_with('.') && w.split('.').next_back().is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())))
     }).map(|w| if w.contains("://") { w.to_string() } else { format!("https://{w}") })
 }
@@ -236,6 +240,15 @@ pub fn resolve(id: &str, text: &str, h: &Here) -> Act {
 mod tests {
     use super::*;
     use crate::intent::matcher::INTENTS;
+
+    #[test]
+    fn a_token_loses_surrounding_punctuation_and_a_trailing_period() {
+        assert_eq!(trim_token("(\"example.com.\")"), "example.com");
+        assert_eq!(trim_token("(x)."), "x)");
+        assert_eq!(trim_token("main,"), "main");
+        assert_eq!(trim_token("v1.2."), "v1.2");
+        assert_eq!(trim_token("?!"), "");
+    }
 
     fn repo() -> Here {
         Here { git: true, repo: true, branch: "main".into(), upstream: true, remote: "git@github.com:you/orbit.git".into(), branches: vec!["main".into(), "dev".into()], ..Here::default() }

@@ -94,7 +94,7 @@ pub fn quoted(s: &str) -> String {
 
 pub fn sh_arg(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-+@:%=,".contains(c));
-    if plain { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+    if plain { s.to_string() } else { crate::shell_words::shell_quote(s) }
 }
 
 // Action bar commands. Windows runs them from Git Bash too, so only steps with no Git Bash equivalent go through PowerShell.

@@ -4,7 +4,7 @@ pub fn bare_command(reply: &str) -> String {
         .collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
@@ -12,6 +12,14 @@ fn shell_quote(s: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shell_args_stay_bare_when_safe_and_are_single_quoted_otherwise() {
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(crate::os::sh_arg("feature/login-2"), "feature/login-2");
+        assert_eq!(crate::os::sh_arg(""), "''");
+        assert_eq!(crate::os::sh_arg("a b"), "'a b'");
+        assert_eq!(crate::os::sh_arg("it's"), shell_quote("it's"));
+    }
 
     #[test]
     fn harness_replies_become_one_bare_command() {
