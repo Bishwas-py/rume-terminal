@@ -23,7 +23,7 @@
   import { base, ownerOf, parentOf, projectAt } from '$lib/paths';
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
-  import { ago as agoAt, droppedText, shellPath } from '$lib/format';
+  import { activityText, ago as agoAt, dayLabel, droppedText, duration, shellPath, singleQuoted, timeOfDay } from '$lib/format';
   import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf } from '$lib/tabs';
   import { busyNote, closeWarnText, quitWarnText, tabState, working, type Busy } from '$lib/busy';
   import { asksForInput } from '$lib/ansi';
@@ -64,14 +64,12 @@
   let tasks = $state<{ folder: string; list: Task[] }>({ folder: '', list: [] });
   let logs = $state<Record<string, { path: string; title: string }>>({});
   let readers = $state<Record<string, string>>({});
-  const dur = (s: number) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`);
   let searching = $state(false);
   let scopeAt = $state<string | undefined>();
   let projects = $state<Item[]>([]);
   let finding = $state(false);
   let findQ = $state('');
   let link = $state<{ from: string; to: string; on: string } | null>(null);
-  const quoted = (p: string) => (/^[\w@%+=:,./~-]+$/.test(p) ? p : `'${p.replaceAll("'", `'\\''`)}'`);
   $effect(() => {
     if (link && sid !== link.on) link = null;
   });
@@ -95,7 +93,7 @@
   async function openLink(from: string, to: string) {
     if (!(await invoke<string | null>('agent_in_tab', { id: active[to] ?? to }).catch(() => null))) {
       select(to);
-      return void setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: quoted(from) + ' ' }), 200);
+      return void setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: singleQuoted(from) + ' ' }), 200);
     }
     link = { from, to, on: sid };
     choices = null;
@@ -342,7 +340,7 @@
   const icons = $derived({ ...extraIcons, ...Object.fromEntries(folders.map((f) => [f.path, f.icon])) });
   const projectRoots = $derived(roots.filter((r) => r.name !== '~'));
   const curPicks = $derived(picks[sid] ?? []);
-  const days = $derived(Object.entries(Object.groupBy(log, (e) => dayOf(e.at))));
+  const days = $derived(Object.entries(Object.groupBy(log, (e) => dayLabel(e.at, now))));
   const searchExtra = $derived<Item[]>([
     ...projects,
     ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),
@@ -370,12 +368,6 @@
     placePicks();
   }
   const ago = (t: number) => agoAt(t, now);
-  const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
-  function dayOf(t: number) {
-    const d = Math.floor(now / 86400000) - Math.floor(t / 86400000);
-    return d <= 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toLowerCase();
-  }
-  const stateText = (f: { state?: string; at: number }) => (f.state === 'waiting' ? 'waiting on you' : f.state === 'running' ? 'running' : f.at ? ago(f.at) : '');
   const focusNow = () => setTimeout(() => terms[sid]?.focus(), 30);
 
   function select(path: string) {
@@ -1056,7 +1048,7 @@
     link = null;
     select(to);
     const data = pick.key === 'path'
-      ? `${quoted(from)} `
+      ? `${singleQuoted(from)} `
       : `read the "${pick.name.replaceAll('"', "'")}" session from ${nameOf(from)}: ${pick.file} `;
     setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data }), 200);
   }
@@ -1521,7 +1513,7 @@
               {#if f.icon}<img src={src(f.icon)} alt="" />{:else}<span class="noicon dim">{@html svg(f.category)}</span>{/if}
               <span class="meta">
                 <span class="row"><b class="clip">{f.name}</b></span>
-                <span class="tiny clip" class:waiting={f.state === 'waiting'} class:running={f.state === 'running'}>{f.harness} {stateText(f)}</span>
+                <span class="tiny clip" class:waiting={f.state === 'waiting'} class:running={f.state === 'running'}>{f.harness} {activityText(f, now)}</span>
               </span>
             </button>
             {/if}
@@ -1532,7 +1524,7 @@
                 <button class="sess" class:on={t === sid} onclick={() => show(t)} title={(f.path === current && digitKey(i)) || undefined}>
                   <span class="dim">{i + 1}</span>
                   <span class="clip">{#if tell}<span class="tell" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>●</span>{/if}{logs[t] || readers[t] ? titles[t] : names[t] ?? os.shell}</span>
-                  <span class="tiny" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>{tell === 'waiting' ? 'waiting on you' : tell ?? (s ? stateText(s) : '')}</span>
+                  <span class="tiny" class:waiting={tell === 'waiting'} class:running={tell === 'running'}>{tell === 'waiting' ? 'waiting on you' : tell ?? (s ? activityText(s, now) : '')}</span>
                 </button>
               {/each}
             {/if}
@@ -1665,7 +1657,7 @@
             {#each entries ?? [] as e (e.at + e.text)}
               <div class="entry" role="listitem" draggable="true"
                 ondragstart={(ev) => { dragFrom = ''; ev.dataTransfer?.setData(ENTRY, JSON.stringify(dragPieces(e))); ev.dataTransfer?.setData('text/plain', dragText(e)); }}>
-                <span class="dim stamp">{clock(e.at)}</span>
+                <span class="dim stamp">{timeOfDay(e.at)}</span>
                 <div class="grow">
                   <p>{#each segments(e) as s, i (i)}{#if s.image}<button class="chip" title="preview and copy" onclick={() => { preview = s.image!; invoke('copy_image', { path: s.image }); }}><span>image {s.n}</span><img src={src(s.image)} alt="" draggable="false" /></button>{:else}{s.text}{/if}{/each}</p>
                   <div class="emeta dim">
@@ -1703,7 +1695,7 @@
           {#each curTasks as t (t.pid)}
             <div class="task">
               <button class="run" onclick={() => expand(t)} title={t.log ? 'open its output in a tab' : 'go to its tab'}>
-                <span class="ok">●</span><span class="clip" title={t.cmd}>{t.name}</span><span class="dim tiny">{dur(t.secs)}</span><span class="dim">↗</span>
+                <span class="ok">●</span><span class="clip" title={t.cmd}>{t.name}</span><span class="dim tiny">{duration(t.secs)}</span><span class="dim">↗</span>
               </button>
               <div class="taskinfo dim tiny">
                 {#each t.ports as p (p)}<button class="port" onclick={() => openUrl(`http://localhost:${p}`)}>localhost:{p}</button>{/each}

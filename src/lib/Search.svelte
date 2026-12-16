@@ -11,6 +11,7 @@
   import { digitKey, keyOf, mod, os } from '$lib/os.svelte';
   import { clampIndex, wrapIndex } from '$lib/list-index';
   import { base, isAbs, joinRelative } from '$lib/paths';
+  import { duration } from '$lib/format';
 
   export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
   export type Thinking = { key: string; request: string; folder: string; at: number };
@@ -61,7 +62,7 @@
   let answeredBy = $state('');
   let running = $state<Run[]>([]);
   let now = $state(Date.now());
-  const since = (at: number) => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`; };
+  const since = (at: number) => duration(Math.max(0, Math.round((now - at) / 1000)), 'h');
   let alive = true;
   $effect(() => () => { alive = false; });
   let past = $state<Past[]>([]);
