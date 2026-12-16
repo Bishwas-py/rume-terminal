@@ -24,7 +24,7 @@
   import { startAssetLoading } from '$lib/state/folder-activity.svelte';
   import { startHandoffReset } from '$lib/state/handoff.svelte';
   import { notices, readyLater, tell } from '$lib/state/notices.svelte';
-  import { requests, pickResult, resumeSession, runCommand, teachCommand } from '$lib/state/requests.svelte';
+  import { requests, pickResult, resumeSession, runCommand, runHere, teachCommand } from '$lib/state/requests.svelte';
   import { openRunLog } from '$lib/state/navigation.svelte';
   import { keys } from '$lib/state/keyboard.svelte';
   import { startApp, startFollowing } from '$lib/state/startup.svelte';
@@ -68,7 +68,7 @@
 <ContextMenu />
 
 {#if ov.searching}
-  <Search extra={ov.searchExtra} start={ov.scopeAt} seed={ov.seedQuery} plan={ov.planAt} current={ws.current} tab={t.sid} screen={() => terms[t.sid]?.text(60) ?? ''} harness={a.agent ?? ws.harness} agent={a.agent} icons={ws.icons} thinking={requests.thinking} ontune={a.tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => openRunLog(r)} onpick={pickResult} onclose={() => ov.closeAndFocus(() => (ov.searching = false))} />
+  <Search extra={ov.searchExtra} start={ov.scopeAt} seed={ov.seedQuery} plan={ov.planAt} current={ws.current} tab={t.sid} screen={() => terms[t.sid]?.text(60) ?? ''} harness={a.agent ?? ws.harness} agent={a.agent} icons={ws.icons} thinking={requests.thinking} ontune={a.tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => openRunLog(r)} onpick={pickResult} onrun={runHere} onclose={() => ov.closeAndFocus(() => (ov.searching = false))} />
 {/if}
 {#if notices.quitWarn}
   <WarningToast text={notices.quitWarn} combo={keyOf('quit')} after="again quits anyway" />

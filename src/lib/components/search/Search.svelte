@@ -4,8 +4,10 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { digits } from '$lib/digits';
   import Output from '$lib/view/Output.svelte';
-  import Prose from '$lib/view/Prose.svelte';
-  import { marks, opensFiles } from '$lib/view/shape';
+  import View from '$lib/view/View.svelte';
+  import { fromAnswer, fromText, opensFiles, type Ran } from '$lib/view/shape';
+  import { kindOf } from '$lib/view/kinds';
+  import type { View as Shown } from '$lib/view/view';
   import { isQuestion, recents, remembered, whenReady, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
   import { digitKey, keyOf, mod, os } from '$lib/os.svelte';
@@ -16,7 +18,7 @@
   import { everyInterval } from '$lib/timers';
   import { ACTS, doItem, fileItem as fileAt, footerHints, GROUP, matchingScopes, placeholderFor, scopeFromPrefix, scopeHint, TWICE, typedScope, type Did, type Item, type Later, type Run, type Thinking } from '$lib/search-scopes';
 
-  let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onresume, onclose }: {
+  let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onrun, onresume, onclose }: {
     extra: Item[];
     tab: string;
     screen: () => string;
@@ -35,6 +37,7 @@
     onlater: (later: Later) => void;
     ondone: (run: Run, ok: boolean) => void;
     onpick: (it: Item) => void;
+    onrun: (cmd: string) => void;
     onresume: (folder: string, session: string, cmd: string, live: number | null, anyway: boolean) => boolean;
     onclose: () => void;
   } = $props();
@@ -48,8 +51,8 @@
   const typingScope = $derived(typedScope(q));
   const scopes = $derived(matchingScopes(typingScope));
   let active = $state(0);
-  let answer = $state('');
-  let ran = $state<{ cmd: string; status: 'done' | 'failed' | 'running' | 'already'; text: string } | null>(null);
+  let answer = $state<string | Shown>('');
+  let ran = $state<Ran | null>(null);
   let asking = $state(false);
   let planned = $state('');
   let working = $state('');
@@ -171,6 +174,7 @@
     doable && !off(doable) ? [doItem(doable, text, tail)] : [];
 
   const fileItem = (p: string) => fileAt(p, current);
+  const actions = { open: (p: string) => pick(fileItem(p)), run: (cmd: string) => onrun(cmd) };
 
   async function pick(r: Item) {
     if (r.kind === 'session' && r.path) {
@@ -201,13 +205,13 @@
 
   async function run(cmd: string, folder = current, title = q.trim()) {
     working = `$ ${cmd}`;
-    const r = await invoke<{ run: Run; already: boolean; done: boolean; ok: boolean; output: string }>('run_command', { cmd, title, folder });
+    const r = await invoke<{ run: Run; already: boolean; done: boolean; ok: boolean; output: string; steps: Ran['steps'] }>('run_command', { cmd, title, folder });
     if (r.done && !alive) return ondone(r.run, r.ok);
     if (r.done) invoke('history_opened', { id: r.run.id }).then(loadPast);
     const found = r.done && r.ok ? r.output.trim().split('\n').filter(Boolean) : [];
-    if (found.length === 1 && opensFiles(q) && marks(found[0]).segs.every((s) => s.tag === 'path')) return pick(fileItem(found[0]));
+    if (found.length === 1 && opensFiles(q) && ['file', 'folder'].includes(kindOf(found[0]))) return pick(fileItem(found[0]));
     ran = r.already ? { cmd, status: 'already', text: `started ${since(r.run.at)} ago, not started twice` }
-      : r.done ? { cmd, status: r.ok ? 'done' : 'failed', text: r.output }
+      : r.done ? { cmd, status: r.ok ? 'done' : 'failed', text: r.output, steps: r.steps }
       : { cmd, status: 'running', text: 'it keeps going in the background, see the running list below' };
     running = await invoke<Run[]>('running_commands');
   }
@@ -269,7 +273,7 @@
       } else if (scope === 'settings') answer = await ontune(q);
       else if (scope === 'qq') {
         const doing = running.filter((r) => r.folder === current).map((r) => `${r.cmd} for ${since(r.at)}`).join('; ');
-        answer = await invoke<string>('quick_question', { query: q, folder: current, harness, doing, tab, screen: screen() });
+        answer = await invoke<string | Shown>('quick_question', { query: q, folder: current, harness, doing, tab, screen: screen() });
         answeredBy = harness;
       }
       else if (isQuestion(q) && !off('qq')) {
@@ -341,19 +345,19 @@
     <div class="answer dim">{scope === 'settings' ? 'changing the settings…' : scope === 'command' ? working : `${harness} is thinking…`}</div>
   {:else if planned}
     <div class="answer"><div class="stack"><pre class="shellout">$ {planned}</pre><span class="dim small">{later ? 'Worked out while you were away. ' : ''}{planned.includes('git commit') ? 'Rume wrote this commit for you, so look it over. ' : !later || later.risky ? 'This one can delete or overwrite things. ' : ''}Perform? Enter runs it in {name(later?.folder ?? current) || '~'}, or change your words.</span></div></div>
-  {:else if answer && scope === 'command' && answer.includes(`git isn't on this ${os.machine}`)}
+  {:else if typeof answer === 'string' && scope === 'command' && answer.includes(`git isn't on this ${os.machine}`)}
     <div class="answer"><div class="stack">
       <p>Git isn't on this {os.machine} yet. {os.git_help[0]}, about a five minute install.</p>
       <div><button class="do main" onclick={() => { invoke('install_git'); answer = 'The installer is open. Come back here when it finishes and say it again.'; }}>{os.git_help[1]}</button></div>
     </div></div>
   {:else if ran && scope === 'command'}
-    <div class="answer"><Output {...ran} onfile={(p) => pick(fileItem(p))} /></div>
+    <div class="answer"><Output {ran} {actions} /></div>
   {:else if answer && scope === 'command'}
-    <div class="answer"><pre class="shellout">{answer}</pre></div>
+    <div class="answer"><View view={typeof answer === 'string' ? fromText(answer) : answer} {actions} /></div>
   {:else if answer}
     <div class="answer">
       <div class="stack">
-        <Prose text={answer} />
+        <View view={typeof answer === 'string' ? fromAnswer(answer) : answer} {actions} />
         <span class="dim small">Answered by {answeredBy || harness}</span>
       </div>
     </div>

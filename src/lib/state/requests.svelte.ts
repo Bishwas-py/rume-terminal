@@ -62,7 +62,7 @@ async function doAct(act: Act) {
     if (!Array.isArray(chat)) return { say: chat.error };
     overlays.searching = false;
     invoke('pty_write', { id: from, data: '/exit\r' });
-    await resumeIn(act.value, chat[1]);
+    await runInNewTab(act.value, chat[1]);
     return { done: `moved this chat to ${nameOf(act.value)}` };
   }
   if (act.kind === 'clip') {
@@ -82,11 +82,16 @@ export function resumeSession(folder: string, _session: string, cmd: string, liv
   if (live && !open && !anyway) return false;
   overlays.searching = false;
   if (open) show(open);
-  else resumeIn(folder, cmd);
+  else runInNewTab(folder, cmd);
   return true;
 }
 
-async function resumeIn(folder: string, cmd: string) {
+export function runHere(cmd: string) {
+  overlays.searching = false;
+  runInNewTab(workspace.current, cmd);
+}
+
+async function runInNewTab(folder: string, cmd: string) {
   await openFolder(folder);
   const to = newTabId(folder);
   startWith[to] = `${cmd}\r`;
