@@ -7,7 +7,7 @@ use crate::search::Item;
 use crate::system::programs::{find_bin, short_error};
 use crate::git::git_in;
 use crate::os::Slash;
-use crate::paths::{home, or_home};
+use crate::paths::{dir_entries, home, or_home};
 use crate::secrets::masked;
 use crate::state::App;
 use crate::system::programs::{bin_dirs, shell_name};
@@ -226,7 +226,7 @@ pub(crate) fn folder_context(dir: &Path) -> String {
             parts.push(format!("recent commits:\n{last}"));
         }
     }
-    let mut files: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+    let mut files: Vec<String> = dir_entries(dir)
         .map(|e| e.file_name().slash()).filter(|n| !n.starts_with('.')).collect();
     files.sort();
     files.truncate(40);

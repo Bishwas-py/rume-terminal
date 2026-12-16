@@ -1,6 +1,6 @@
 use crate::os::Slash;
 use crate::paths::{mtime, subdirs};
-use crate::projects::icons::find_icon;
+use crate::projects::icons::icon_of;
 use crate::state::App;
 use crate::storage::activity::Event;
 use serde::Serialize;
@@ -60,7 +60,7 @@ pub fn all_projects(roots: &[&Path], known: &[String]) -> Vec<Child> {
     let mut seen = std::collections::HashSet::new();
     let child = |p: PathBuf| Child {
         name: p.file_name().unwrap_or_default().to_string_lossy().into(),
-        icon: find_icon(&p).map(|i| i.slash()),
+        icon: icon_of(&p),
         at: mtime(&p),
         path: p.slash(),
     };

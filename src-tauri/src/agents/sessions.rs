@@ -1,7 +1,7 @@
 use crate::agents::registry;
 use crate::clock::{epoch_ms, DAY_MS, HOUR_MS};
 use crate::os::{slash, Slash};
-use crate::paths::{home, name_of, path_slug};
+use crate::paths::{dir_entries, home, name_of, path_slug};
 use crate::search::{stem, words, FILLER};
 use crate::short_text::one_line;
 use crate::state::App;
@@ -65,15 +65,15 @@ pub(crate) fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
     let prefixes: Vec<&str> = registry::ALL.iter().filter_map(|h| h.images).collect();
     let mut roots = vec![PathBuf::from("/private/tmp"), std::env::temp_dir()];
     roots.dedup();
-    let dirs = roots.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
+    let dirs = roots.iter().flat_map(|r| dir_entries(r))
         .filter(|e| prefixes.iter().any(|p| e.file_name().to_string_lossy().starts_with(p)))
-        .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten());
+        .flat_map(|e| dir_entries(&e.path()));
     let mut out = Vec::new();
     for project in dirs {
         let dir_name = project.file_name().slash();
         let folder = folders.iter().find(|f| path_slug(f) == dir_name).cloned().unwrap_or_default();
-        for session in std::fs::read_dir(project.path()).into_iter().flatten().flatten() {
-            for img in std::fs::read_dir(session.path().join("images")).into_iter().flatten().flatten() {
+        for session in dir_entries(&project.path()) {
+            for img in dir_entries(&session.path().join("images")) {
                 let at = img.metadata().and_then(|m| m.modified()).map_or(0, epoch_ms);
                 out.push((img.path().slash(), at, folder.clone()));
             }

@@ -4,7 +4,7 @@ use crate::clock::now;
 use crate::os::Slash;
 use crate::paths::{home, name_of};
 use crate::projects::detect::{common_roots, is_root, project_count, shared_parents};
-use crate::projects::icons::find_icon;
+use crate::projects::icons::icon_of;
 use crate::projects::identity::{category, project_id};
 use crate::projects::moves::{find_moved, relink};
 use crate::projects::statements::read_said;
@@ -128,7 +128,7 @@ pub(crate) fn load(app: AppHandle, st: State<App>) -> Loaded {
     }
     let said = read_said(&app);
     for f in folders.iter_mut().filter(|f| !f.root) {
-        f.icon = find_icon(Path::new(&f.path)).map(|p| p.slash());
+        f.icon = icon_of(Path::new(&f.path));
         f.category = category(Path::new(&f.path)).into();
         f.said = said.get(&f.path).map(|s| s.text.clone());
         f.pinned = saved.folders.contains(&f.path);
@@ -144,7 +144,7 @@ pub(crate) fn add_folder(app: AppHandle, path: String) -> Result<(Option<String>
             s.folders.insert(0, path.clone());
         }
     })?;
-    Ok((find_icon(Path::new(&path)).map(|p| p.slash()), category(Path::new(&path)).into()))
+    Ok((icon_of(Path::new(&path)), category(Path::new(&path)).into()))
 }
 
 #[tauri::command]

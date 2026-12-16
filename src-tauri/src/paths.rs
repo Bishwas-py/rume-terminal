@@ -10,8 +10,12 @@ pub(crate) fn or_home(folder: String) -> String {
     if folder.is_empty() { home().slash() } else { folder }
 }
 
+pub(crate) fn dir_entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> + use<> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten()
+}
+
 pub(crate) fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
+    dir_entries(dir).map(|e| e.path()).filter(|p| {
         p.is_dir() && !p.file_name().and_then(|n| n.to_str()).unwrap_or(".").starts_with('.')
     })
 }
@@ -50,6 +54,17 @@ mod tests {
     use super::*;
     use crate::test_folders::dir_with;
     use std::fs;
+
+    #[test]
+    fn dir_entries_lists_a_folder_and_nothing_for_a_missing_one() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.md"), "").unwrap();
+        fs::create_dir(d.path().join("sub")).unwrap();
+        let mut names: Vec<String> = dir_entries(d.path()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["a.md", "sub"]);
+        assert_eq!(dir_entries(&d.path().join("missing")).count(), 0);
+    }
 
     #[test]
     fn missing_folder_opens_its_nearest_parent() {

@@ -1,5 +1,5 @@
 use crate::agents::registry::all_notes_files;
-use crate::paths::subdirs;
+use crate::paths::{dir_entries, subdirs};
 use crate::short_text::{cap_about, ABOUT_MAX};
 use std::path::Path;
 
@@ -68,7 +68,7 @@ pub fn category(dir: &Path) -> &'static str {
     if has("go.mod") || has("pyproject.toml") || has("requirements.txt") || has("composer.json") || has("Gemfile") || has("pom.xml") {
         return "server";
     }
-    let md = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count();
+    let md = dir_entries(dir).filter(|e| e.path().extension().is_some_and(|x| x == "md")).count();
     if md >= 2 || has("skills") {
         return "notes";
     }

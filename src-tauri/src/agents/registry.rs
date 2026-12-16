@@ -1,6 +1,6 @@
 use crate::agents::sessions::Kept;
 use crate::clock::epoch_ms;
-use crate::paths::{name_of, path_slug};
+use crate::paths::{dir_entries, name_of, path_slug};
 use crate::short_text::one_line;
 use crate::system::process::Proc;
 use crate::system::programs::find_bin;
@@ -186,6 +186,11 @@ pub struct Saved {
     pub at: u64,
 }
 
+fn jsonl_files(dir: &Path) -> impl Iterator<Item = (PathBuf, SystemTime)> + use<> {
+    dir_entries(dir).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|p| Some((p.clone(), p.metadata().ok()?.modified().ok()?)))
+}
+
 fn filed_folder(path: &Path, tail: &str) -> Option<String> {
     let head = transcript::head(path).unwrap_or_default();
     let dir = path.parent()?.file_name()?.to_str()?;
@@ -206,7 +211,7 @@ impl Harness {
 
     fn threads_db(&self, home: &Path) -> Option<PathBuf> {
         let Store::Threads(prefix) = self.store else { return None };
-        std::fs::read_dir(self.root(home)).into_iter().flatten().flatten().map(|e| e.path())
+        dir_entries(&self.root(home)).map(|e| e.path())
             .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix) && n.ends_with(".sqlite")))
             .max_by_key(|p| p.file_stem().and_then(|s| s.to_str()?.strip_prefix(prefix)?.parse::<u32>().ok()).unwrap_or(0))
     }
@@ -247,12 +252,7 @@ impl Harness {
 
     fn transcripts(&self, home: &Path) -> Vec<(PathBuf, SystemTime)> {
         let Store::Transcripts(dir) = self.store else { return Vec::new() };
-        std::fs::read_dir(self.root(home).join(dir)).into_iter().flatten().flatten()
-            .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-            .filter_map(|p| Some((p.clone(), p.metadata().ok()?.modified().ok()?)))
-            .collect()
+        dir_entries(&self.root(home).join(dir)).flat_map(|d| jsonl_files(&d.path())).collect()
     }
 
     pub fn kept(&self, home: &Path, cache: &mut HashMap<PathBuf, (SystemTime, Kept)>) -> Vec<(String, Kept)> {
@@ -279,10 +279,7 @@ impl Harness {
             }).collect();
         }
         let Some(dir) = self.folder_dir(home, folder) else { return Vec::new() };
-        let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
+        let mut files: Vec<(SystemTime, PathBuf)> = jsonl_files(&dir).map(|(p, at)| (at, p)).collect();
         files.sort_by(|a, b| b.0.cmp(&a.0));
         files.into_iter().take(n).filter_map(|(at, file)| {
             let text = transcript::tail(&file)?;
@@ -324,7 +321,7 @@ impl Harness {
 
     pub fn live_pid(&self, home: &Path, session: &str) -> Option<u32> {
         let dir = self.live?;
-        std::fs::read_dir(self.root(home).join(dir)).into_iter().flatten().flatten()
+        dir_entries(&self.root(home).join(dir))
             .filter_map(|e| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(e.path()).ok()?).ok())
             .find(|v| v["sessionId"] == session)
             .and_then(|v| v["pid"].as_u64())
@@ -366,6 +363,19 @@ impl Harness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jsonl_files_lists_only_transcripts_with_their_times() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.jsonl"), "{}").unwrap();
+        std::fs::write(d.path().join("notes.txt"), "x").unwrap();
+        std::fs::create_dir(d.path().join("b.jsonl.d")).unwrap();
+        let found: Vec<(PathBuf, SystemTime)> = jsonl_files(d.path()).collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, d.path().join("a.jsonl"));
+        assert_eq!(Some(found[0].1), std::fs::metadata(d.path().join("a.jsonl")).and_then(|m| m.modified()).ok());
+        assert_eq!(jsonl_files(&d.path().join("missing")).count(), 0);
+    }
 
     #[test]
     fn every_agent_is_known_once_and_bare_ones_have_no_sessions() {

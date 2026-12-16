@@ -1,4 +1,5 @@
 use crate::files::IGNORED_DIRS;
+use crate::os::Slash;
 use crate::paths::subdirs;
 use crate::projects::detect::is_project;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ fn icon_here(dir: &Path) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "png"))
         .max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+}
+
+pub(crate) fn icon_of(dir: &Path) -> Option<String> {
+    find_icon(dir).map(|p| p.slash())
 }
 
 pub fn find_icon(dir: &Path) -> Option<PathBuf> {
@@ -44,6 +49,15 @@ mod tests {
     use super::*;
     use crate::test_folders::project;
     use std::fs;
+
+    #[test]
+    fn icon_of_gives_the_icon_path_with_forward_slashes() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("icon.png"), "png").unwrap();
+        assert_eq!(icon_of(d.path()), find_icon(d.path()).map(|p| crate::os::slash(&p.to_string_lossy())));
+        assert!(icon_of(d.path()).is_some_and(|i| i.ends_with("/icon.png") && !i.contains('\\')));
+        assert_eq!(icon_of(&d.path().join("missing")), None);
+    }
 
     #[test]
     fn icon_prefers_app_icon_then_favicon_then_logo() {

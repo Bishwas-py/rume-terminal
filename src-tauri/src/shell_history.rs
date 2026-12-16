@@ -1,7 +1,7 @@
 use crate::agents::sessions::kept_sessions;
 use crate::clock::{now, MINUTE_MS};
 use crate::os::{is_abs, slash, Slash};
-use crate::paths::{expand, home};
+use crate::paths::{dir_entries, expand, home};
 use crate::projects::detect::first_folders;
 use crate::projects::tooling::project_hints;
 use crate::state::App;
@@ -43,7 +43,7 @@ pub(crate) async fn index(app: AppHandle) -> Result<(), String> {
     known.dedup();
     let parents: Vec<PathBuf> = known.iter().filter_map(|k| k.parent().map(Path::to_path_buf)).collect();
     for p in parents {
-        known.extend(std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        known.extend(dir_entries(&p).map(|e| e.path()).filter(|p| p.is_dir()));
     }
     known.sort();
     known.dedup();

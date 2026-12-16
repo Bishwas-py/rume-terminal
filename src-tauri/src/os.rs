@@ -341,7 +341,7 @@ pub fn apps() -> Vec<String> {
     let mut out = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().map(|r| (r, 0)).collect();
     while let Some((dir, n)) = stack.pop() {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for e in crate::paths::dir_entries(&dir) {
             let name = e.file_name().to_string_lossy().into_owned();
             match name.strip_suffix(ext) {
                 Some(app) => out.push(app.to_string()),
