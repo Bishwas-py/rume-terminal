@@ -10,7 +10,7 @@ use crate::projects::moves::{find_moved, relink};
 use crate::projects::statements::read_said;
 use crate::state::App;
 use crate::storage::activity::activity_path;
-use crate::storage::saved::{read_saved, saved_path, write_saved, Entry, Settings};
+use crate::storage::saved::{change_saved, read_saved, saved_path, write_saved, Entry, Settings};
 use crate::system::programs::shell_name;
 use serde::Serialize;
 use std::path::Path;
@@ -138,18 +138,16 @@ pub(crate) fn load(app: AppHandle, st: State<App>) -> Loaded {
 
 #[tauri::command]
 pub(crate) fn add_folder(app: AppHandle, path: String) -> Result<(Option<String>, String), String> {
-    let mut s = read_saved(&app);
-    s.hidden.retain(|p| *p != path);
-    if !s.folders.contains(&path) {
-        s.folders.insert(0, path.clone());
-    }
-    write_saved(&app, &s)?;
+    change_saved(&app, |s| {
+        s.hidden.retain(|p| *p != path);
+        if !s.folders.contains(&path) {
+            s.folders.insert(0, path.clone());
+        }
+    })?;
     Ok((find_icon(Path::new(&path)).map(|p| p.slash()), category(Path::new(&path)).into()))
 }
 
 #[tauri::command]
 pub(crate) fn hide_folder(app: AppHandle, path: String) -> Result<(), String> {
-    let mut s = read_saved(&app);
-    s.folders.retain(|p| *p != path);
-    write_saved(&app, &s)
+    change_saved(&app, |s| s.folders.retain(|p| *p != path))
 }

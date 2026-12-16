@@ -1,6 +1,6 @@
 use crate::clock::now;
 use crate::state::App;
-use crate::storage::saved::saved_path;
+use crate::storage::saved::data_file;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ pub fn relink_lines(text: &str, old: &str, new: &str) -> String {
 }
 
 pub(crate) fn activity_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("activity.jsonl")
+    data_file(app, "activity.jsonl")
 }
 
 pub(crate) fn record(app: &AppHandle, st: &App, folder: &str, cmd: Option<String>) {

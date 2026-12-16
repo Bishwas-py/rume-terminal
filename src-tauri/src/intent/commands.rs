@@ -6,7 +6,8 @@ use crate::paths::real_links;
 use crate::projects::tooling::project_tools;
 use crate::git::git_in;
 use crate::paths::{home, or_home};
-use crate::storage::saved::saved_path;
+use crate::storage::app_files::{read_json, write_json};
+use crate::storage::saved::data_file;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,11 +16,11 @@ use tauri::AppHandle;
 static MATCHER: std::sync::OnceLock<Mutex<Matcher>> = std::sync::OnceLock::new();
 
 fn taught_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("taught.json")
+    data_file(app, "taught.json")
 }
 
 fn read_taught(app: &AppHandle) -> Vec<(String, String)> {
-    std::fs::read_to_string(taught_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    read_json(&taught_path(app))
 }
 
 fn matcher(app: &AppHandle) -> &'static Mutex<Matcher> {
@@ -110,7 +111,7 @@ pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: S
         let mut taught = read_taught(&app);
         taught.retain(|(t, _)| t != &request);
         taught.push((request.clone(), id.clone()));
-        let _ = std::fs::write(taught_path(&app), serde_json::to_string(&taught).unwrap_or_default());
+        write_json(&taught_path(&app), &taught);
         *matcher(&app).lock().unwrap() = Matcher::with(&taught);
         resolve_here(&id, &request, &folder, projects, seen)
     })

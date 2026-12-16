@@ -40,6 +40,16 @@ pub(crate) fn saved_path(app: &AppHandle) -> PathBuf {
     dir.join("saved.json")
 }
 
+pub(crate) fn data_file(app: &AppHandle, name: &str) -> PathBuf {
+    saved_path(app).with_file_name(name)
+}
+
+pub(crate) fn change_saved(app: &AppHandle, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
+    let mut s = read_saved(app);
+    f(&mut s);
+    write_saved(app, &s)
+}
+
 pub(crate) fn read_saved(app: &AppHandle) -> Saved {
     parse_saved_on(os::WINDOWS, &std::fs::read_to_string(saved_path(app)).unwrap_or_default())
 }
@@ -59,7 +69,7 @@ pub(crate) fn write_saved(app: &AppHandle, s: &Saved) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, String> {
     let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(5).collect();
-    let dir = saved_path(&app).with_file_name("images");
+    let dir = data_file(&app, "images");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.{}", now(), if ext.is_empty() { "png" } else { &ext }));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -68,9 +78,7 @@ pub(crate) fn save_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<
 
 #[tauri::command]
 pub(crate) fn save_log(app: AppHandle, log: Vec<Entry>) -> Result<(), String> {
-    let mut s = read_saved(&app);
-    s.log = log;
-    write_saved(&app, &s)
+    change_saved(&app, |s| s.log = log)
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -103,9 +111,7 @@ impl Default for Settings {
 
 #[tauri::command]
 pub(crate) fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    let mut s = read_saved(&app);
-    s.settings = settings;
-    write_saved(&app, &s)
+    change_saved(&app, |s| s.settings = settings)
 }
 
 #[cfg(test)]

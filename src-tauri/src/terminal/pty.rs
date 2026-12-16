@@ -5,7 +5,7 @@ use crate::paths::{home, name_of, nearest_dir};
 use crate::projects::icons::find_icon;
 use crate::state::{App, Session};
 use crate::storage::activity::record;
-use crate::storage::saved::saved_path;
+use crate::storage::saved::data_file;
 use crate::system::programs::shell;
 use crate::terminal::suggestions::{picks_for, Pick};
 use crate::terminal::typed_line::feed_input;
@@ -168,7 +168,7 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
     // Rume lists the folders itself, so shells open one level down and skip login greetings guarded on SHLVL 1.
     cmd.env("SHLVL", "1");
     let kind = Shell::of(&sh);
-    let dir = saved_path(&app).with_file_name("shell");
+    let dir = data_file(&app, "shell");
     let ready = !kind.files().is_empty() && std::fs::create_dir_all(&dir).is_ok() && kind.files().iter().all(|(f, body)| std::fs::write(dir.join(f), body).is_ok());
     let dir = ready.then_some(dir.as_path());
     cmd.args(kind.args(dir));

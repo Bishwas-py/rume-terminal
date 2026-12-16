@@ -31,7 +31,7 @@ use state::App;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use storage::app_files::move_old_data;
-use storage::saved::saved_path;
+use storage::saved::data_file;
 use system::programs::shell_name;
 use tauri::{AppHandle, Emitter, Manager};
 use terminal::pty;
@@ -47,7 +47,7 @@ fn unstash(file: &Path) -> Option<String> {
 }
 
 fn page_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("page.json")
+    data_file(app, "page.json")
 }
 
 // WebView2 can drop local storage it has not written to disk yet when the app exits, so the page hands it over first

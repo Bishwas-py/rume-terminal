@@ -2,7 +2,7 @@ use crate::os::Slash;
 use crate::intent::settings_words::COLORS;
 use crate::agents::registry::all_notes_files;
 use crate::state::App;
-use crate::storage::saved::{read_saved, saved_path, write_saved};
+use crate::storage::saved::{change_saved, data_file, read_saved};
 use crate::themes::import::theme_from;
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
@@ -27,7 +27,7 @@ pub(crate) struct Themes {
 
 fn themes_dir(app: &AppHandle) -> PathBuf {
     static SYNCED: std::sync::Once = std::sync::Once::new();
-    let dir = saved_path(app).with_file_name("themes");
+    let dir = data_file(app, "themes");
     SYNCED.call_once(|| {
         let _ = std::fs::create_dir_all(&dir);
         for (name, body) in BUILT_IN.iter().copied().chain(all_notes_files().into_iter().map(|n| (n, GUIDE))) {
@@ -89,9 +89,7 @@ pub(crate) fn set_theme(app: AppHandle, name: String) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_theme(scheme_of(&theme_css(app.clone(), name.clone())));
     }
-    let mut s = read_saved(&app);
-    s.theme = name;
-    write_saved(&app, &s)
+    change_saved(&app, |s| s.theme = name)
 }
 
 fn scheme_of(css: &str) -> Option<tauri::Theme> {

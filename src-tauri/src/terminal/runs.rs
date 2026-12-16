@@ -4,6 +4,7 @@ use crate::os::{self, Slash};
 use crate::paths::{home, or_home};
 use crate::state::App;
 use crate::storage::run_log::{change_past, past_state, Past};
+use crate::storage::saved::data_file;
 use crate::system::process::stdout;
 use crate::system::programs::in_shell;
 use serde::Serialize;
@@ -79,7 +80,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
         if let Some(r) = runs.get_mut(&key).and_then(|r| matches!(r.child.try_wait(), Ok(None)).then_some(r)) {
             return Ok(RunOut { run: r.view.clone(), already: true, done: false, ok: true, output: String::new() });
         }
-        let dir = app.path().app_data_dir().unwrap_or_else(|_| home().join(".rume")).join("runs");
+        let dir = data_file(&app, "runs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let at = now();
         let id = format!("r{at}");

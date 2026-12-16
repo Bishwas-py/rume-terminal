@@ -5,7 +5,8 @@ use crate::git::{git, git_brief};
 use crate::os;
 use crate::paths::{home, name_of};
 use crate::state::App;
-use crate::storage::saved::saved_path;
+use crate::storage::app_files::{read_json, write_json};
+use crate::storage::saved::data_file;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,11 +19,11 @@ pub(crate) struct Said {
 }
 
 pub(crate) fn said_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("statements.json")
+    data_file(app, "statements.json")
 }
 
 pub(crate) fn read_said(app: &AppHandle) -> HashMap<String, Said> {
-    std::fs::read_to_string(said_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    read_json(&said_path(app))
 }
 
 pub(crate) fn folder_key(st: &App, home: &Path, folder: &str) -> u64 {
@@ -60,7 +61,7 @@ pub(crate) async fn statements(app: AppHandle, folders: Vec<String>, harness: St
         };
         let _ = app.emit("said", (&folder, &text));
         cache.insert(folder, Said { key, text });
-        let _ = std::fs::write(said_path(&app), serde_json::to_string(&cache).unwrap_or_default());
+        write_json(&said_path(&app), &cache);
     }
     Ok(())
 }

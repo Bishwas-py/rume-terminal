@@ -1,4 +1,5 @@
-use crate::storage::saved::saved_path;
+use crate::storage::app_files::{read_json, write_json};
+use crate::storage::saved::data_file;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,11 +19,11 @@ pub(crate) struct Past {
 pub(crate) static PAST: Mutex<()> = Mutex::new(());
 
 pub(crate) fn past_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("history.json")
+    data_file(app, "history.json")
 }
 
 pub(crate) fn read_past(app: &AppHandle) -> Vec<Past> {
-    std::fs::read_to_string(past_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    read_json(&past_path(app))
 }
 
 pub(crate) fn change_past(app: &AppHandle, f: impl FnOnce(&mut Vec<Past>)) {
@@ -31,7 +32,7 @@ pub(crate) fn change_past(app: &AppHandle, f: impl FnOnce(&mut Vec<Past>)) {
     f(&mut list);
     let cut = list.len().saturating_sub(500);
     list.drain(..cut);
-    let _ = std::fs::write(past_path(app), serde_json::to_string(&list).unwrap_or_default());
+    write_json(&past_path(app), &list);
 }
 
 pub(crate) fn past_state(app: &AppHandle, id: &str, state: &str) {

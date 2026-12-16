@@ -6,7 +6,7 @@ use crate::projects::detect::first_folders;
 use crate::projects::tooling::project_hints;
 use crate::state::App;
 use crate::storage::activity::{activity_path, Event};
-use crate::storage::saved::{read_saved, write_saved};
+use crate::storage::saved::change_saved;
 use crate::system::programs::shell_name;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -57,16 +57,16 @@ pub(crate) async fn index(app: AppHandle) -> Result<(), String> {
     let body: String = events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
     std::fs::write(activity_path(&app), body).map_err(|e| e.to_string())?;
     *st.events.lock().unwrap() = events;
-    let mut s = read_saved(&app);
-    if !s.indexed && s.folders.len() < 3 {
-        let chats: Vec<(String, u64)> = st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at))
-            .chain(kept_sessions(&st).into_values().map(|k| (k.folder, k.at))).collect();
-        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &chats, &h, 3 + s.folders.len())
-            .into_iter().filter(|p| !s.folders.contains(p) && !s.hidden.contains(p)).take(3 - s.folders.len()).collect();
-        s.folders.extend(more);
-    }
-    s.indexed = true;
-    write_saved(&app, &s)?;
+    change_saved(&app, |s| {
+        if !s.indexed && s.folders.len() < 3 {
+            let chats: Vec<(String, u64)> = st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at))
+                .chain(kept_sessions(&st).into_values().map(|k| (k.folder, k.at))).collect();
+            let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &chats, &h, 3 + s.folders.len())
+                .into_iter().filter(|p| !s.folders.contains(p) && !s.hidden.contains(p)).take(3 - s.folders.len()).collect();
+            s.folders.extend(more);
+        }
+        s.indexed = true;
+    })?;
     step("ranking", "done".into());
     Ok(())
 }

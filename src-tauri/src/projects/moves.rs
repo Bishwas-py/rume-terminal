@@ -3,11 +3,11 @@ use crate::paths::subdirs;
 use crate::projects::about::abouts_path;
 use crate::projects::detect::is_project;
 use crate::projects::identity::project_id;
-use crate::projects::statements::{read_said, said_path};
+use crate::projects::statements::{said_path, Said};
 use crate::state::App;
 use crate::storage::activity::{activity_path, relink_lines};
-use crate::storage::app_files::rename_key;
-use crate::storage::saved::{read_saved, write_saved, Saved};
+use crate::storage::app_files::{rename_in_json_map, rename_key};
+use crate::storage::saved::{change_saved, Saved};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -27,12 +27,8 @@ pub(crate) fn relink(app: &AppHandle, st: &App, saved: &mut Saved, old: &str, ne
     if let Ok(text) = std::fs::read_to_string(activity_path(app)) {
         let _ = std::fs::write(activity_path(app), relink_lines(&text, old, new));
     }
-    let mut said = read_said(app);
-    rename_key(&mut said, old, new);
-    let _ = std::fs::write(said_path(app), serde_json::to_string(&said).unwrap_or_default());
-    let mut abouts: HashMap<String, String> = std::fs::read_to_string(abouts_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    rename_key(&mut abouts, old, new);
-    let _ = std::fs::write(abouts_path(app), serde_json::to_string(&abouts).unwrap_or_default());
+    rename_in_json_map::<Said>(&said_path(app), old, new);
+    rename_in_json_map::<String>(&abouts_path(app), old, new);
 }
 
 static INODES: std::sync::LazyLock<Mutex<HashMap<String, file_id::FileId>>> = std::sync::LazyLock::new(Default::default);
@@ -62,15 +58,15 @@ fn folder_moves(paths: &[String]) -> Vec<(String, Option<String>)> {
 pub(crate) fn follow_folders(app: AppHandle, paths: Vec<String>) -> Result<Vec<(String, Option<String>)>, String> {
     let moves = folder_moves(&paths);
     if !moves.is_empty() {
-        let mut s = read_saved(&app);
-        for (old, new) in &moves {
-            match (s.folders.iter().position(|p| p == old), new) {
-                (Some(i), Some(n)) => s.folders[i] = n.clone(),
-                (Some(i), None) => { s.folders.remove(i); }
-                _ => {}
+        change_saved(&app, |s| {
+            for (old, new) in &moves {
+                match (s.folders.iter().position(|p| p == old), new) {
+                    (Some(i), Some(n)) => s.folders[i] = n.clone(),
+                    (Some(i), None) => { s.folders.remove(i); }
+                    _ => {}
+                }
             }
-        }
-        write_saved(&app, &s)?;
+        })?;
     }
     Ok(moves)
 }

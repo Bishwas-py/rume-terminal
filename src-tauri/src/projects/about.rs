@@ -5,7 +5,8 @@ use crate::os;
 use crate::paths::home;
 use crate::projects::identity::{describe, project_text};
 use crate::short_text::{cap_about, ABOUT_MAX};
-use crate::storage::saved::saved_path;
+use crate::storage::app_files::{read_json, write_json};
+use crate::storage::saved::data_file;
 use crate::system::programs::in_shell;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -46,7 +47,7 @@ pub(crate) fn remember_about(cache: &mut HashMap<String, String>, folder: &str, 
 }
 
 pub(crate) fn abouts_path(app: &AppHandle) -> PathBuf {
-    saved_path(app).with_file_name("about.json")
+    data_file(app, "about.json")
 }
 
 // ponytail: PR lookups cached per folder and branch for 5 minutes; one gh call per new branch.
@@ -75,7 +76,7 @@ pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String,
     if let Some(about) = tauri::async_runtime::spawn_blocking(move || recent_work(&f2)).await.ok().flatten() {
         return Extra { pr, about: Some(about) };
     }
-    let mut abouts: HashMap<String, String> = std::fs::read_to_string(abouts_path(&app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut abouts: HashMap<String, String> = read_json(&abouts_path(&app));
     let about = match abouts.get(&folder) {
         Some(a) => Some(shown_about(&cap_about(a, ABOUT_MAX), describe(Path::new(&folder)))).filter(|a| !a.is_empty()),
         None => {
@@ -88,7 +89,7 @@ pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String,
                 tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string()).and_then(|r| r)
             };
             let got = remember_about(&mut abouts, &folder, ai, local);
-            let _ = std::fs::write(abouts_path(&app), serde_json::to_string(&abouts).unwrap_or_default());
+            write_json(&abouts_path(&app), &abouts);
             Some(got).filter(|a| !a.is_empty())
         }
     };
