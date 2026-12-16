@@ -1,10 +1,10 @@
 use crate::os::Slash;
 use crate::intent::settings_words::COLORS;
 use crate::agents::registry::all_notes_files;
-use crate::state::App;
+use crate::state::{watch_once, App};
 use crate::storage::saved::{change_saved, data_file, read_saved};
 use crate::themes::import::{hex, is_dark, theme_from};
-use notify::{RecursiveMode, Watcher};
+use notify::RecursiveMode;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -61,19 +61,12 @@ pub(crate) fn themes(app: AppHandle, st: State<App>) -> Result<Themes, String> {
         let s = list.remove(i);
         list.insert(0, s);
     }
-    let mut ws = st.watchers.lock().unwrap();
-    if !ws.contains_key("\0themes") {
-        let app2 = app.clone();
-        let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(ev) = res else { return };
-            for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
-                let _ = app2.emit("theme-file", p.file_stem().map(|s| s.slash()));
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        w.watch(&dir, RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
-        ws.insert("\0themes".into(), w);
-    }
+    let app2 = app.clone();
+    watch_once(&st, "\0themes", &dir, RecursiveMode::NonRecursive, move |ev| {
+        for p in ev.paths.iter().filter(|p| p.extension().is_some_and(|e| e == "css")) {
+            let _ = app2.emit("theme-file", p.file_stem().map(|s| s.slash()));
+        }
+    })?;
     let current = read_saved(&app).theme;
     let current = if list.contains(&current) { current } else { "system".into() };
     Ok(Themes { dir: dir.slash(), list, current })

@@ -3,13 +3,13 @@ use crate::files::is_ignored;
 use crate::git::git;
 use crate::paths::{home, name_of, nearest_dir};
 use crate::projects::icons::find_icon;
-use crate::state::{App, Session};
+use crate::state::{watch_once, App, Session};
 use crate::storage::activity::record;
 use crate::storage::saved::data_file;
 use crate::system::programs::shell;
 use crate::terminal::suggestions::{picks_for, Pick};
 use crate::terminal::typed_line::feed_input;
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{EventKind, RecursiveMode};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -115,14 +115,9 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
     if Path::new(folder) == home() {
         return Ok(());
     }
-    let mut ws = st.watchers.lock().unwrap();
-    if ws.contains_key(folder) {
-        return Ok(());
-    }
     let (app2, root) = (app.clone(), PathBuf::from(folder));
     let key = folder.to_string();
-    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(ev) = res else { return };
+    watch_once(st, folder, Path::new(folder), RecursiveMode::Recursive, move |ev| {
         if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
             return;
         }
@@ -140,10 +135,6 @@ fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
             }
         }
     })
-    .map_err(|e| e.to_string())?;
-    w.watch(Path::new(folder), RecursiveMode::Recursive).map_err(|e| e.to_string())?;
-    ws.insert(folder.to_string(), w);
-    Ok(())
 }
 
 #[tauri::command]
