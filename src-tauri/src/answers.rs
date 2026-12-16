@@ -1,6 +1,8 @@
-use crate::agents::sessions::Prompt;
-use crate::clock::ago;
-use crate::paths::name_of;
+use crate::agents::sessions::{pasted_images, Prompt};
+use crate::clock::{ago, now};
+use crate::paths::{name_of, or_home};
+use crate::state::App;
+use tauri::{AppHandle, Manager};
 use crate::storage::activity::Event;
 use crate::intent::matcher::Matcher;
 use serde::Serialize;
@@ -162,6 +164,25 @@ fn latest(k: &Known, folder: Option<&str>) -> Option<(String, u64, String)> {
     let runs = k.events.iter().filter(|e| e.cmd.is_some()).map(|e| (e.folder.clone(), e.at, format!("ran {}", e.cmd.clone().unwrap_or_default())));
     let asks = k.prompts.iter().map(|p| (p.folder.clone(), p.at, format!("asked \"{}\"", clip(&p.text, 90))));
     runs.chain(asks).filter(|(f, _, _)| folder.is_none_or(|x| x == f)).max_by_key(|(_, at, _)| *at)
+}
+
+static QUESTIONS: std::sync::OnceLock<Matcher> = std::sync::OnceLock::new();
+
+#[tauri::command]
+pub(crate) async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, made: Vec<(String, u64, String)>) -> Option<Answer> {
+    let st = app.state::<App>();
+    let (events, prompts) = (st.events.lock().unwrap().clone(), st.prompts.lock().unwrap().clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut folders: Vec<String> = events.iter().map(|e| e.folder.clone()).chain(prompts.iter().map(|p| p.folder.clone())).collect();
+        folders.sort();
+        folders.dedup();
+        let images = pasted_images(&folders);
+        let k = Known { now: now(), today, here: or_home(folder), folders, events, prompts, images, made };
+        answer(QUESTIONS.get_or_init(questions), &query, &k)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

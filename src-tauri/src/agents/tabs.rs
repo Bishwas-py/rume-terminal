@@ -7,12 +7,24 @@ use crate::paths::{expand, name_of};
 use crate::secrets::masked;
 use crate::system::process::Proc;
 use crate::terminal::tasks::{ai_name, prog, run_name};
-use crate::{home, tab_folder, App, Asset};
+use crate::paths::home;
+use crate::state::{tab_folder, App};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
+
+#[derive(Serialize, Clone)]
+pub(crate) struct Asset {
+    folder: String,
+    path: String,
+    name: String,
+    kind: String,
+    size: u64,
+    at: u64,
+    by: String,
+}
 
 pub(crate) fn procs_within(age: Duration) -> Vec<Proc> {
     static CACHE: LazyLock<Mutex<Recent<Vec<Proc>>>> = LazyLock::new(Default::default);

@@ -1,6 +1,58 @@
+use crate::clock::now;
+use crate::git::git;
 use crate::os::is_abs;
+use crate::projects::tooling::project_hints;
 use crate::secrets::has_creds;
+use crate::state::{tab_folder, App};
 use crate::storage::activity::Event;
+use serde::Serialize;
+use std::path::Path;
+use tauri::State;
+
+#[derive(Serialize)]
+pub(crate) struct Pick {
+    cmd: String,
+    why: String,
+}
+
+pub(crate) fn picks_for(st: &App, folder: &str, prev: Option<&str>) -> Vec<Pick> {
+    let events = st.events.lock().unwrap();
+    let runs = |c: &str| events.iter().filter(|e| e.folder == folder && e.cmd.as_deref().is_some_and(|x| x.split_whitespace().eq(c.split_whitespace()))).count();
+    let mut picks: Vec<Pick> = suggest(&events, folder, prev, now(), 4)
+        .into_iter()
+        .map(|cmd| {
+            let n = runs(&cmd);
+            let why = if n == 0 { "from your other folders".into() } else if prev.is_some() { format!("usually next, {n}× here") } else { format!("ran {n}× here") };
+            Pick { cmd, why }
+        })
+        .collect();
+    let borrowed: Vec<Pick> = picks.iter().position(|p| p.why.starts_with("from")).map(|i| picks.split_off(i)).unwrap_or_default();
+    for cmd in project_hints(Path::new(folder)) {
+        if picks.len() < 4 - usize::from(!borrowed.is_empty()) && !picks.iter().chain(&borrowed).any(|p| p.cmd == cmd) {
+            let why = match cmd.split(' ').next() {
+                Some("cargo") => "Cargo.toml",
+                Some("make") => "Makefile",
+                Some("docker") => "compose file",
+                Some("git") => "git repo",
+                _ => "package.json",
+            };
+            picks.push(Pick { cmd, why: why.into() });
+        }
+    }
+    picks.extend(borrowed);
+    if git().is_none() {
+        picks.retain(|p| p.cmd.split_whitespace().next() != Some("git"));
+    }
+    picks.truncate(4);
+    picks
+}
+
+#[tauri::command]
+pub(crate) fn suggest_now(st: State<App>, id: String) -> Vec<Pick> {
+    let folder = tab_folder(&st, &id);
+    let prev = st.last_cmd.lock().unwrap().get(&folder).cloned();
+    picks_for(&st, &folder, prev.as_deref())
+}
 
 const NOISE: &[&str] =&["ls", "ll", "la", "clear", "pwd", "exit", "cd", "q", "y", "n"];
 

@@ -1,4 +1,13 @@
+use crate::os::Slash;
 use std::path::{Path, PathBuf};
+
+pub(crate) fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+pub(crate) fn or_home(folder: String) -> String {
+    if folder.is_empty() { home().slash() } else { folder }
+}
 
 pub(crate) fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {

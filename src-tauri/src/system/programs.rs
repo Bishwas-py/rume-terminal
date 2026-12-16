@@ -1,4 +1,32 @@
+use crate::agents::registry;
+use crate::os::{self, Shell};
+use crate::paths::home;
 use std::path::PathBuf;
+
+pub(crate) fn shell() -> String {
+    static SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SHELL.get_or_init(os::shell).clone()
+}
+
+pub(crate) fn shell_name() -> String {
+    Shell::label(&shell())
+}
+
+pub(crate) fn in_shell(cmd: &str) -> std::process::Command {
+    let sh = shell();
+    let mut c = os::command(&sh);
+    c.args(Shell::of(&sh).run(cmd));
+    c
+}
+
+pub(crate) fn bin_dirs() -> Vec<PathBuf> {
+    let h = home();
+    let mut dirs: Vec<PathBuf> = [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].iter().map(|p| h.join(p)).collect();
+    dirs.extend(registry::bin_dirs(&h));
+    dirs.extend(os::system_bins());
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    dirs
+}
 
 pub fn find_bin(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let names = crate::os::exe_names(name);

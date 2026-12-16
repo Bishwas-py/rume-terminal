@@ -1,6 +1,14 @@
+use crate::agents::registry::all_notes_files;
 use crate::paths::subdirs;
 use crate::short_text::{cap_about, ABOUT_MAX};
 use std::path::Path;
+
+pub(crate) fn project_text(dir: &Path) -> String {
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let desc = serde_json::from_str::<serde_json::Value>(&read("package.json")).ok().and_then(|v| v["description"].as_str().map(String::from)).unwrap_or_default();
+    let readme = all_notes_files().into_iter().chain(["README.md", "readme.md"]).map(read).find(|s| !s.trim().is_empty()).unwrap_or_default();
+    format!("{desc}\n{}", readme.chars().take(1500).collect::<String>()).trim().to_string()
+}
 
 pub fn describe(dir: &Path) -> String {
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();

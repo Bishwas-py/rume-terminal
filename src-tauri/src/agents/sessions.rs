@@ -1,9 +1,105 @@
-use crate::os::slash;
-use crate::paths::name_of;
+use crate::agents::registry;
+use crate::os::{slash, Slash};
+use crate::paths::{home, name_of, path_slug};
 use crate::search::{stem, words, FILLER};
 use crate::short_text::one_line;
+use crate::state::App;
+use crate::system::process::alive;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
+use tauri::State;
+
+fn history_files() -> Vec<PathBuf> {
+    let h = home();
+    registry::ALL.iter().filter_map(|x| Some(x.root(&h).join(x.history?))).filter(|p| p.is_file()).collect()
+}
+
+pub(crate) fn read_histories() -> (Vec<RecentFolder>, Vec<Prompt>, Vec<Option<std::time::SystemTime>>) {
+    let (mut folders, mut prompts, mut stamps) = (Vec::new(), Vec::new(), Vec::new());
+    for file in history_files() {
+        stamps.push(file.metadata().and_then(|m| m.modified()).ok());
+        let (f, p) = parse_history(&std::fs::read_to_string(&file).unwrap_or_default());
+        folders.extend(f);
+        prompts.extend(p);
+    }
+    folders.sort_by(|a, b| b.at.cmp(&a.at));
+    (folders, prompts, stamps)
+}
+
+pub(crate) fn fresh_prompts(st: &App) {
+    let now: Vec<_> = history_files().iter().map(|f| f.metadata().and_then(|m| m.modified()).ok()).collect();
+    let mut seen = st.history_at.lock().unwrap();
+    if *seen != now {
+        let (_, prompts, stamps) = read_histories();
+        *seen = stamps;
+        *st.prompts.lock().unwrap() = prompts;
+    }
+}
+
+pub(crate) fn kept_sessions(st: &App) -> HashMap<String, Kept> {
+    let h = home();
+    let mut cache = st.titles.lock().unwrap();
+    registry::newest_each(registry::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect::<Vec<_>>())
+}
+
+fn recent_commands(st: &App, bin: &str) -> Vec<String> {
+    let events = st.events.lock().unwrap();
+    let mut out: Vec<String> = events.iter().rev().filter_map(|e| e.cmd.clone()).filter(|c| c.split_whitespace().next() == Some(bin)).take(20).collect();
+    out.reverse();
+    out
+}
+
+#[tauri::command]
+pub(crate) fn resume_for(st: State<App>, session: String) -> Result<(String, Option<u32>), String> {
+    let h = home();
+    let kept = kept_sessions(&st).remove(&session).ok_or("that session is gone")?;
+    let agent = registry::named(&kept.harness).ok_or("unknown agent")?;
+    let recent = recent_commands(&st, agent.bin);
+    let cmd = agent.resume_command(&recent.iter().map(String::as_str).collect::<Vec<_>>(), &session).ok_or(format!("{} can't resume a session", agent.bin))?;
+    Ok((cmd, agent.live_pid(&h, &session).filter(|p| alive(*p))))
+}
+
+pub(crate) fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
+    let prefixes: Vec<&str> = registry::ALL.iter().filter_map(|h| h.images).collect();
+    let mut roots = vec![PathBuf::from("/private/tmp"), std::env::temp_dir()];
+    roots.dedup();
+    let dirs = roots.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
+        .filter(|e| prefixes.iter().any(|p| e.file_name().to_string_lossy().starts_with(p)))
+        .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten());
+    let mut out = Vec::new();
+    for project in dirs {
+        let dir_name = project.file_name().slash();
+        let folder = folders.iter().find(|f| path_slug(f) == dir_name).cloned().unwrap_or_default();
+        for session in std::fs::read_dir(project.path()).into_iter().flatten().flatten() {
+            for img in std::fs::read_dir(session.path().join("images")).into_iter().flatten().flatten() {
+                let at = img.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+                out.push((img.path().slash(), at, folder.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedSession {
+    file: String,
+    name: String,
+    at: u64,
+}
+
+#[tauri::command]
+pub(crate) async fn folder_sessions(folder: String) -> Vec<SavedSession> {
+    tauri::async_runtime::spawn_blocking(move || {
+        registry::saved_in(&home(), &folder, 12).into_iter()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| SavedSession { file: s.file.slash(), name: s.name, at: s.at })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RecentFolder {

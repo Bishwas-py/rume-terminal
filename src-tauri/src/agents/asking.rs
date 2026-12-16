@@ -5,7 +5,12 @@ use crate::os;
 use crate::paths::{name_of, nearest_dir};
 use crate::search::Item;
 use crate::system::programs::{find_bin, short_error};
-use crate::{bin_dirs, folder_context, home, or_home, shell_name, App};
+use crate::git::git_in;
+use crate::os::Slash;
+use crate::paths::{home, or_home};
+use crate::secrets::masked;
+use crate::state::App;
+use crate::system::programs::{bin_dirs, shell_name};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -200,9 +205,103 @@ pub fn named_folder(answer: &str, folders: &[String]) -> Option<String> {
         .map(|(_, f)| f.clone())
 }
 
+pub(crate) fn folder_context(dir: &Path) -> String {
+    let git = git_in(dir);
+    let mut parts: Vec<String> = Vec::new();
+    let status = git(&["status", "--short", "--branch"]);
+    if !status.is_empty() {
+        parts.push(format!("git status:\n{}", status.lines().take(40).collect::<Vec<_>>().join("\n")));
+        let diff = git(&["diff", "HEAD", "--stat"]);
+        if !diff.is_empty() {
+            parts.push(format!("changes:\n{diff}"));
+            let full = git(&["diff", "HEAD"]);
+            parts.push(format!("diff (start):\n{}", full.chars().take(3000).collect::<String>()));
+        }
+        let remotes: Vec<String> = git(&["remote", "-v"]).lines().filter(|l| l.ends_with("(fetch)")).map(|l| masked(l.trim_end_matches(" (fetch)")).replace('\t', " ")).collect();
+        if !remotes.is_empty() {
+            parts.push(format!("remotes:\n{}", remotes.join("\n")));
+        }
+        let last = git(&["log", "-3", "--oneline"]);
+        if !last.is_empty() {
+            parts.push(format!("recent commits:\n{last}"));
+        }
+    }
+    let mut files: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .map(|e| e.file_name().slash()).filter(|n| !n.starts_with('.')).collect();
+    files.sort();
+    files.truncate(40);
+    parts.push(format!("files: {}", files.join(", ")));
+    parts.join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_questions_can_look_things_up_but_never_change_anything() {
+        let args = answer_args("claude");
+        let claude = args.join(" ");
+        let tools = claude.split("--tools ").nth(1).unwrap().split(' ').next().unwrap();
+        for bad in ["Edit", "Write", "NotebookEdit", "Task"] {
+            assert!(!tools.contains(bad), "{bad} in {tools}");
+        }
+        let allowed = args.iter().skip_while(|a| **a != "--allowedTools").nth(1).unwrap();
+        assert!(allowed.contains("Bash(git worktree list:*)") && allowed.contains("Bash(gh pr list:*)"), "{allowed}");
+        for broad in ["Bash(git:*)", "Bash(gh:*)", "Bash(*)", "Bash(git branch:*)", "Bash(git tag:*)", "Bash(git remote:*)", "Bash(git worktree:*)"] {
+            assert!(!allowed.split(',').any(|a| a == broad), "{broad} would let a quick question change things");
+        }
+        assert!(claude.starts_with("-p "));
+        let codex = answer_args("codex");
+        assert_eq!(codex.first(), Some(&"exec"));
+        assert_eq!(codex.last(), Some(&"-"));
+        assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+    }
+
+    #[test]
+    fn quick_questions_carry_the_moment_and_the_plain_style() {
+        let tab = Tab { agent: "claude".into(), asked: vec!["port the app to windows".into()], screen: "$ python train.py\nepoch 3/10 loss 0.41".into() };
+        let p = qq_prompt("what is this run doing", "beta-tool", "branch main, 2 files changed", &["bun run tauri build".into()], &["fix the tooltip".into()], "claude in tab 2", &tab);
+        for part in ["what is this run doing", "beta-tool","branch main, 2 files changed", "bun run tauri build", "fix the tooltip", "claude in tab 2",
+            "port the app to windows", "epoch 3/10 loss 0.41", "this session", "this work"] {
+            assert!(p.contains(part), "{part}");
+        }
+        assert!(p.find("epoch 3/10").unwrap() < p.find("branch main").unwrap(), "the active tab comes before the folder");
+        assert!(p.contains("plain English") && p.contains("two to four"));
+        let bare = qq_prompt("what is a mutex", "~", "", &[], &[], "", &Tab::default());
+        assert!(!bare.contains("Recent commands") && !bare.contains("Last prompts") && !bare.contains("On its screen"));
+    }
+
+    #[test]
+    #[cfg(unix)] // fakes an agent with a shell script
+    fn a_harness_counts_only_when_it_answers_in_time() {
+        let t = std::time::Duration::from_secs(2);
+        assert!(answers(Path::new("/bin/cat"), &[], "ok", t));
+        assert!(!answers(Path::new("/usr/bin/false"), &[], "ok", t));
+        assert!(!answers(Path::new("/usr/bin/true"), &[], "ok", t));
+        assert!(!answers(Path::new("/bin/sleep"), &["5"], "ok", t));
+        assert!(!answers(Path::new("/no/such/bin"), &[], "ok", t));
+    }
+
+    #[test]
+    fn folder_context_shows_uncommitted_work_and_files() {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| { os::command("git").args(args).current_dir(d.path()).output().unwrap(); };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["remote", "add", "origin", "https://code.acme.test/acme/alpha.git"]);
+        git(&["remote", "add", "mirror", "https://sam:secret123@git.example.com/alpha.git"]);
+        std::fs::write(d.path().join("notes.txt"), "first line\n").unwrap();
+        let ctx = folder_context(d.path());
+        assert!(ctx.contains("origin https://code.acme.test/acme/alpha.git"), "{ctx}");
+        assert!(ctx.contains("mirror https://***@git.example.com/alpha.git"), "{ctx}");
+        assert!(!ctx.contains("secret123"), "{ctx}");
+        assert!(ctx.contains("main"), "{ctx}");
+        assert!(ctx.contains("?? notes.txt"), "{ctx}");
+        assert!(ctx.contains("files: notes.txt"), "{ctx}");
+        let plain = tempfile::tempdir().unwrap();
+        std::fs::write(plain.path().join("a.md"), "x").unwrap();
+        assert_eq!(folder_context(plain.path()), "files: a.md");
+    }
 
     #[test]
     fn answer_opens_the_folder_it_names_first() {

@@ -1,6 +1,44 @@
-use crate::system::process::Proc;
+use crate::agents::tabs::{procs, run_label};
+use crate::os;
+use crate::state::App;
+use crate::system::process::{parse_lsof_files, stdout, Proc};
 use serde::Serialize;
 use std::collections::HashMap;
+use tauri::State;
+
+#[tauri::command]
+pub(crate) async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<Vec<Task>, String> {
+    let shells: Vec<(u32, String)> = st.sessions.lock().unwrap().iter()
+        .filter(|(_, s)| s.folder == folder)
+        .filter_map(|(id, s)| Some((s.child.process_id()?, id.clone())))
+        .collect();
+    if shells.is_empty() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let procs = procs();
+        let (mut pids, mut stack): (Vec<u32>, Vec<u32>) = (Vec::new(), shells.iter().map(|s| s.0).collect());
+        while let Some(p) = stack.pop() {
+            for c in procs.iter().filter(|c| c.ppid == p) {
+                pids.push(c.pid);
+                stack.push(c.pid);
+            }
+        }
+        if pids.is_empty() {
+            return Vec::new();
+        }
+        let list = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+        let files = parse_lsof_files(&stdout(&["lsof", "-a", "-p", &list, "-d", "1", "-Fptn"]));
+        let ports: HashMap<u32, Vec<u16>> = os::listening().into_iter().filter(|(p, _)| pids.contains(p)).collect();
+        let mut tasks = find_tasks(&procs, &shells, &files, &ports);
+        for t in &mut tasks {
+            t.name = run_label(&t.cmd, t.secs, &ai, &folder);
+        }
+        tasks
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Task {

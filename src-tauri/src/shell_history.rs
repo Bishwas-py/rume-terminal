@@ -1,7 +1,75 @@
+use crate::agents::sessions::kept_sessions;
+use crate::clock::now;
 use crate::os::{is_abs, slash, Slash};
-use crate::paths::expand;
-use crate::storage::activity::Event;
+use crate::paths::{expand, home};
+use crate::projects::detect::first_folders;
+use crate::projects::tooling::project_hints;
+use crate::state::App;
+use crate::storage::activity::{activity_path, Event};
+use crate::storage::saved::{read_saved, write_saved};
+use crate::system::programs::shell_name;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Serialize, Clone)]
+struct Step {
+    label: String,
+    detail: String,
+}
+
+#[tauri::command]
+pub(crate) async fn index(app: AppHandle) -> Result<(), String> {
+    let step = |label: &str, detail: String| {
+        let _ = app.emit("index-step", Step { label: label.into(), detail });
+        std::thread::sleep(std::time::Duration::from_millis(450));
+    };
+    let h = home();
+    let sh = shell_name();
+    let files: Vec<PathBuf> = [".zsh_history", ".bash_history", ".local/share/fish/fish_history", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"].iter().map(|f| h.join(f)).filter(|p| p.is_file()).collect();
+    step("finding your shell", format!("{sh}, {} history file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
+    let mut cmds: Vec<(u64, String)> = files.iter().flat_map(|f| parse_shell_history(&String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()))).collect();
+    let n = cmds.len() as u64;
+    let start = now().saturating_sub(n * 60_000);
+    for (i, c) in cmds.iter_mut().enumerate() {
+        if c.0 == 0 {
+            c.0 = start + i as u64 * 60_000;
+        }
+    }
+    step("reading your history", format!("{n} commands"));
+    let st = app.state::<App>();
+    let mut known: Vec<PathBuf> = st.prompts.lock().unwrap().iter().map(|p| PathBuf::from(&p.folder)).collect();
+    known.sort();
+    known.dedup();
+    let parents: Vec<PathBuf> = known.iter().filter_map(|k| k.parent().map(Path::to_path_buf)).collect();
+    for p in parents {
+        known.extend(std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+    }
+    known.sort();
+    known.dedup();
+    let events = replay(&cmds, &h, &known);
+    let placed = events.iter().filter(|e| !e.folder.is_empty()).map(|e| e.folder.clone()).collect::<std::collections::HashSet<_>>();
+    step("following every cd", format!("{} folders placed", placed.len()));
+    let prompts = st.prompts.lock().unwrap().len();
+    step("reading agent sessions", format!("{prompts} prompts"));
+    let scripts = known.iter().filter(|k| !project_hints(k).is_empty()).count();
+    step("reading project scripts", format!("{scripts} projects"));
+    let body: String = events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
+    std::fs::write(activity_path(&app), body).map_err(|e| e.to_string())?;
+    *st.events.lock().unwrap() = events;
+    let mut s = read_saved(&app);
+    if !s.indexed && s.folders.len() < 3 {
+        let chats: Vec<(String, u64)> = st.prompts.lock().unwrap().iter().map(|p| (p.folder.clone(), p.at))
+            .chain(kept_sessions(&st).into_values().map(|k| (k.folder, k.at))).collect();
+        let more: Vec<String> = first_folders(&st.events.lock().unwrap(), &chats, &h, 3 + s.folders.len())
+            .into_iter().filter(|p| !s.folders.contains(p) && !s.hidden.contains(p)).take(3 - s.folders.len()).collect();
+        s.folders.extend(more);
+    }
+    s.indexed = true;
+    write_saved(&app, &s)?;
+    step("ranking", "done".into());
+    Ok(())
+}
 
 pub fn parse_shell_history(text: &str) -> Vec<(u64, String)> {
     let mut out = Vec::new();

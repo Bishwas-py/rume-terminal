@@ -116,6 +116,10 @@ pub fn notes_files() -> Vec<&'static str> {
     ALL.iter().filter_map(|h| h.notes).collect()
 }
 
+pub(crate) fn all_notes_files() -> Vec<&'static str> {
+    std::iter::once("AGENTS.md").chain(notes_files()).collect()
+}
+
 pub fn with_sessions(home: &Path) -> impl Iterator<Item = &'static Harness> + '_ {
     ALL.iter().filter(move |h| h.store != Store::None && h.root(home).is_dir())
 }

@@ -1,6 +1,9 @@
 use crate::os::Slash;
 use crate::intent::settings_words::COLORS;
-use crate::{notes_files, read_saved, saved_path, theme_from, write_saved, App};
+use crate::agents::registry::all_notes_files;
+use crate::state::App;
+use crate::storage::saved::{read_saved, saved_path, write_saved};
+use crate::themes::import::theme_from;
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -27,7 +30,7 @@ fn themes_dir(app: &AppHandle) -> PathBuf {
     let dir = saved_path(app).with_file_name("themes");
     SYNCED.call_once(|| {
         let _ = std::fs::create_dir_all(&dir);
-        for (name, body) in BUILT_IN.iter().copied().chain(notes_files().into_iter().map(|n| (n, GUIDE))) {
+        for (name, body) in BUILT_IN.iter().copied().chain(all_notes_files().into_iter().map(|n| (n, GUIDE))) {
             let p = dir.join(name);
             if std::fs::read_to_string(&p).ok().as_deref() != Some(body) {
                 let _ = std::fs::write(p, body);

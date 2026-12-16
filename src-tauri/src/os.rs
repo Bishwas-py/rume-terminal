@@ -384,7 +384,7 @@ pub fn procs() -> Vec<Proc> {
     // macOS keeps ps: it also gives each process its terminal's foreground group, which tells what runs in front of a tab
     #[cfg(unix)]
     if !WINDOWS {
-        return crate::system::process::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
+        return crate::system::process::parse_ps(&crate::system::process::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
     }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // Rume asks every second. One table kept between calls, and a process's command line read once, not on every call:
@@ -397,7 +397,7 @@ pub fn procs() -> Vec<Proc> {
     static PS: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
         Path::new(&shell()).ancestors().map(|a| a.join("usr/bin/ps.exe")).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
     });
-    let fixed = PS.as_deref().map_or_else(HashMap::new, |ps| msys_parents(&crate::stdout(&[ps, "-W"])));
+    let fixed = PS.as_deref().map_or_else(HashMap::new, |ps| msys_parents(&crate::system::process::stdout(&[ps, "-W"])));
     sys.processes().values().filter_map(|p| {
         let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let args = if args.is_empty() { vec![p.name().to_string_lossy().into_owned()] } else { args };

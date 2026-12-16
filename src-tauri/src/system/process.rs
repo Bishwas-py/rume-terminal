@@ -1,4 +1,13 @@
+use crate::os;
 use std::collections::HashMap;
+
+pub(crate) fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().is_ok_and(|s| s.success())
+}
+
+pub(crate) fn stdout(args: &[&str]) -> String {
+    os::command(args[0]).args(&args[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proc {

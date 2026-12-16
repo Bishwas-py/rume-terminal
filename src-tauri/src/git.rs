@@ -1,4 +1,49 @@
+use crate::os::{self, Slash};
 use std::path::{Path, PathBuf};
+
+#[tauri::command]
+pub(crate) async fn clone_repo(text: String, root: String) -> Result<Option<String>, String> {
+    let Some((url, name)) = repo_in(&text) else { return Ok(None) };
+    let path = Path::new(&root).join(&name);
+    if path.is_dir() {
+        return Ok(Some(path.slash()));
+    }
+    let bin = git().ok_or_else(|| os::no_git(os::WINDOWS))?;
+    let (r, n) = (root.clone(), name.clone());
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        os::command(bin).args(["clone", &url, &n]).current_dir(&r).output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git clone failed").trim().to_string());
+    }
+    Ok(Some(path.slash()))
+}
+
+pub(crate) fn git() -> Option<PathBuf> {
+    pick_git(&os::git_candidates(), |p| p.is_file())
+}
+
+#[tauri::command]
+pub(crate) fn git_ready() -> bool {
+    git().is_some()
+}
+
+#[tauri::command]
+pub(crate) fn install_git() -> Result<(), String> {
+    os::install_git()
+}
+
+pub(crate) fn git_in(dir: &Path) -> impl Fn(&[&str]) -> String + '_ {
+    let bin = git();
+    move |args: &[&str]| {
+        bin.as_ref().and_then(|b| os::command(b).args(args).current_dir(dir).output().ok())
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string()).unwrap_or_default()
+    }
+}
 
 pub fn git_brief(porcelain_branch: &str) -> Option<(String, usize, usize)> {
     let mut lines = porcelain_branch.lines();

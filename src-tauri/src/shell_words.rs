@@ -4,6 +4,10 @@ pub fn bare_command(reply: &str) -> String {
         .collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,5 @@
 use crate::expiring::Recent;
-use crate::git_in;
+use crate::git::git_in;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -159,6 +159,55 @@ pub fn kind_of(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::os::{self, Slash};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_subfolder_searches_its_whole_repo() {
+        let repo = std::env::temp_dir().join(format!("rume-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("src/routes")).unwrap();
+        std::fs::create_dir_all(repo.join("backend")).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+        std::fs::write(repo.join("src/routes/page.svelte"), "x").unwrap();
+        std::fs::write(repo.join("backend/main.rs"), "x").unwrap();
+        let (root, files) = project_files(&repo.join("backend").to_string_lossy());
+        let root = std::fs::canonicalize(root).unwrap();
+        assert_eq!(root, std::fs::canonicalize(&repo).unwrap());
+        assert!(files.iter().any(|(f, _)| f == "src/routes/page.svelte"));
+        assert!(files.iter().any(|(f, _)| f == "backend/main.rs"));
+        let plain = std::env::temp_dir().join(format!("rume-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(project_files(&plain.to_string_lossy()).1.is_empty());
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn diffs_show_edits_new_files_and_nothing_outside_git() {
+        let d = std::env::temp_dir().join(format!("rume-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("repo")).unwrap();
+        std::fs::create_dir_all(d.join("plain")).unwrap();
+        let repo = d.join("repo");
+        let git = |args: &[&str]| assert!(os::command("git").args(args).current_dir(&repo).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(repo.join("same.txt"), "same\n").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        std::fs::write(repo.join("a.txt"), "one\nthree\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
+        std::fs::write(d.join("plain/b.txt"), "b\n").unwrap();
+        let s = |p: PathBuf| p.slash();
+
+        let edit = diff_of(&s(repo.join("a.txt"))).unwrap();
+        assert!(edit.contains("-two") && edit.contains("+three"), "{edit}");
+        assert!(diff_of(&s(repo.join("new.txt"))).unwrap().contains("+fresh"));
+        assert_eq!(diff_of(&s(repo.join("same.txt"))).unwrap(), "");
+        assert_eq!(diff_of(&s(d.join("plain/b.txt"))), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn peek_text_shows_head_and_refuses_binary() {

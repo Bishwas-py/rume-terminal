@@ -1,5 +1,14 @@
 use crate::os::{self, Shell, Slash};
-use crate::{feed_input, find_icon, git, home, is_ignored, name_of, nearest_dir, picks_for, record, saved_path, shell, App, Pick, Session};
+use crate::files::is_ignored;
+use crate::git::git;
+use crate::paths::{home, name_of, nearest_dir};
+use crate::projects::icons::find_icon;
+use crate::state::{App, Session};
+use crate::storage::activity::record;
+use crate::storage::saved::saved_path;
+use crate::system::programs::shell;
+use crate::terminal::suggestions::{picks_for, Pick};
+use crate::terminal::typed_line::feed_input;
 use notify::{EventKind, RecursiveMode, Watcher};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::{Read, Write};
@@ -280,6 +289,29 @@ pub(crate) fn move_tab(app: AppHandle, st: State<App>, id: String, folder: Strin
 mod tests {
     use super::*;
     use std::sync::mpsc::sync_channel;
+
+    #[test]
+    #[cfg(unix)] // runs the zsh hook
+    fn shell_hook_reads_branch_without_git() {
+        let d = std::env::temp_dir().join(format!("rume-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(d.join("repo/src/deep")).unwrap();
+        std::fs::write(d.join("repo/.git/HEAD"), "ref: refs/heads/feat/search\n").unwrap();
+        std::fs::create_dir_all(d.join("detached/.git")).unwrap();
+        std::fs::write(d.join("detached/.git/HEAD"), "3f2a9c1d00aa\n").unwrap();
+        std::fs::write(d.join("rume.sh"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/shell/rume.sh"))).unwrap();
+        for sh in ["/bin/zsh", "/bin/bash"] {
+            let run = |dir: &str| {
+                let out = os::command(sh).args(["-c", &format!("HOME={0}; . {0}/rume.sh; cd {0}/{dir}; _rume_branch", d.display())])
+                    .env("PATH", "/nonexistent").output().unwrap();
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+            assert_eq!(run("repo/src/deep"), "feat/search", "{sh}");
+            assert_eq!(run("detached"), "3f2a9c1", "{sh}");
+            assert_eq!(run(""), "", "{sh}");
+        }
+    }
 
     #[test]
     fn a_character_split_across_reads_is_held_until_it_is_whole() {

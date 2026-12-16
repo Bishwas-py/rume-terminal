@@ -1,4 +1,11 @@
+use std::collections::HashMap;
 use std::path::Path;
+
+pub(crate) fn rename_key<T>(map: &mut HashMap<String, T>, old: &str, new: &str) {
+    if let Some(v) = map.remove(old) {
+        map.insert(new.to_string(), v);
+    }
+}
 
 pub fn move_old_data(old: &Path, new: &Path) -> bool {
     if new.exists() || !old.is_dir() {

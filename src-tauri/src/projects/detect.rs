@@ -1,10 +1,32 @@
 use crate::os::Slash;
 use crate::paths::{mtime, subdirs};
 use crate::projects::icons::find_icon;
+use crate::state::App;
 use crate::storage::activity::Event;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use tauri::State;
+
+#[tauri::command]
+pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<String>) -> Result<Vec<Child>, ()> {
+    let mut last: HashMap<String, u64> = HashMap::new();
+    for (f, at) in st.prompts.lock().unwrap().iter().map(|p| (&p.folder, p.at)).chain(st.events.lock().unwrap().iter().map(|e| (&e.folder, e.at))) {
+        let v = last.entry(f.clone()).or_default();
+        *v = (*v).max(at);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots: Vec<&Path> = roots.iter().map(Path::new).collect();
+        let mut out = all_projects(&roots, &known);
+        for c in &mut out {
+            c.at = c.at.max(last.get(&c.path).copied().unwrap_or(0));
+        }
+        out.sort_by(|a, b| b.at.cmp(&a.at));
+        out
+    })
+    .await
+    .map_err(|_| ())
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Child {

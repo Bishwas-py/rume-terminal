@@ -1,3 +1,9 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 pub fn ago(now_ms: u64, at: u64) -> String {
     match now_ms.saturating_sub(at) / 1000 {
         0..60 => "just now".into(),

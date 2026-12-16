@@ -1,6 +1,80 @@
+use crate::agents::sessions::{fresh_prompts, kept_sessions, recent_sessions, session_hits, usual_folders};
+use crate::clock::now;
+use crate::files::{project_files, rank_files};
 use crate::paths::name_of;
+use crate::state::App;
 use crate::storage::activity::Event;
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+#[tauri::command]
+pub(crate) async fn palette_home(app: AppHandle, current: String) -> Result<Vec<Item>, ()> {
+    let home = tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<App>();
+        let prompts = st.prompts.lock().unwrap().clone();
+        let kept = kept_sessions(&st);
+        let mut items: Vec<Item> = recent_sessions(&kept, 4).into_iter().map(|(id, title, k)| {
+            Item { kind: "session".into(), title, sub: format!("{} · {}", k.harness, name_of(&k.folder)), folder: k.folder.clone(), path: Some(id) }
+        }).collect();
+        let usual: Vec<Item> = usual_folders(&prompts, now(), 6).into_iter()
+            .filter(|f| *f != current && !items.iter().any(|i| i.folder == *f))
+            .take(3)
+            .map(|f| Item { kind: "usual".into(), title: name_of(&f), sub: "you usually work here around now".into(), folder: f, path: None })
+            .collect();
+        items.extend(usual);
+        items
+    }).await;
+    Ok(home.unwrap_or_default())
+}
+
+#[tauri::command]
+pub(crate) async fn find(app: AppHandle, query: String, extra: Vec<Item>, kind: Option<String>, current: Option<String>) -> Result<Vec<Item>, ()> {
+    tauri::async_runtime::spawn_blocking(move || find_now(&app.state::<App>(), query, extra, kind, current)).await.map_err(|_| ())
+}
+
+fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String>, current: Option<String>) -> Vec<Item> {
+    let code: Vec<Item> = match current.filter(|d| !d.is_empty() && kind.as_deref().is_none_or(|k| k == "file")) {
+        Some(dir) => {
+            let (root, files) = project_files(&dir);
+            rank_files(&files, &query, if kind.is_some() { 30 } else { 5 })
+                .into_iter()
+                .map(|rel| Item { kind: "file".into(), title: name_of(&rel), sub: rel.clone(), folder: dir.clone(), path: Some(format!("{root}/{rel}")) })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    let sessions: Vec<Item> = if kind.as_deref().is_none_or(|k| k == "session") {
+        fresh_prompts(st);
+        let kept = kept_sessions(st);
+        session_hits(&st.prompts.lock().unwrap(), &kept, &query, 5).into_iter().map(|h| {
+            let sub = [h.harness.as_str(), &name_of(&h.folder), &h.said].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            Item { kind: "session".into(), title: h.title.unwrap_or_else(|| h.said.clone()), sub, folder: h.folder, path: Some(h.session) }
+        }).collect()
+    } else { Vec::new() };
+    let rest: Vec<Item> = find_in(st, query, extra, kind).into_iter().filter(|i| i.path.is_none() || !code.iter().any(|c| c.path == i.path)).collect();
+    let mut all = code;
+    all.extend(sessions);
+    all.extend(rest);
+    all
+}
+
+fn find_in(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String>) -> Vec<Item> {
+    let mut items = extra;
+    items.extend(task_items(&st.events.lock().unwrap()));
+    if let Some(k) = &kind {
+        items.retain(|i| &i.kind == k);
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return items.into_iter().take(300).collect();
+        }
+        let mut hits: Vec<Item> = items.iter().filter(|i| i.title.to_lowercase().contains(&q)).cloned().collect();
+        hits.sort_by_key(|i| !i.title.to_lowercase().starts_with(&q));
+        if !hits.is_empty() {
+            return hits.into_iter().take(40).collect();
+        }
+    }
+    search(&items, &query, if kind.is_some() { 40 } else { 12 }).into_iter().cloned().collect()
+}
 
 pub fn task_items(events: &[Event]) -> Vec<Item> {
     let mut seen = std::collections::HashSet::new();

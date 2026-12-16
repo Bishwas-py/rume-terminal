@@ -1,3 +1,142 @@
+use crate::agents::tabs::procs;
+use crate::clock::now;
+use crate::os::{self, Slash};
+use crate::paths::{home, or_home};
+use crate::state::App;
+use crate::storage::run_log::{change_past, past_state, Past};
+use crate::system::process::stdout;
+use crate::system::programs::in_shell;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+pub(crate) struct Run {
+    pub(crate) view: RunView,
+    pub(crate) child: std::process::Child,
+}
+
+#[derive(Serialize, Clone)]
+pub(crate) struct RunView {
+    id: String,
+    key: String,
+    title: String,
+    cmd: String,
+    folder: String,
+    at: u64,
+    log: String,
+    doing: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RunOut {
+    run: RunView,
+    already: bool,
+    done: bool,
+    ok: bool,
+    output: String,
+}
+
+#[tauri::command]
+pub(crate) async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
+    let live: Vec<(RunView, u32)> = st.runs.lock().unwrap().values_mut()
+        .filter_map(|r| matches!(r.child.try_wait(), Ok(None)).then(|| (r.view.clone(), r.child.id()))).collect();
+    let mut list = tauri::async_runtime::spawn_blocking(move || {
+        let home = home().slash();
+        live.into_iter().map(|(mut v, pid)| {
+            let tail = std::fs::read(&v.log).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(4096)..]).into_owned()).unwrap_or_default();
+            let lsof = if !tail.trim().is_empty() {
+                String::new()
+            } else if os::WINDOWS {
+                // no lsof: the folder the run works in, written the way lsof lists it
+                let tree: Vec<u32> = std::iter::once(pid).chain(procs().iter().filter(|p| p.ppid == pid).map(|p| p.pid)).collect();
+                os::cwd_of(&tree).values().map(|c| format!("n{c}\n")).collect()
+            } else {
+                stdout(&["lsof", "-g", &pid.to_string(), "-a", "-d", "0-255", "-Fn"])
+            };
+            v.doing = live_line(&tail, &lsof, &home, |p| std::path::Path::new(p).is_dir());
+            v
+        }).collect::<Vec<_>>()
+    }).await.map_err(|_| ())?;
+    list.sort_by_key(|r| std::cmp::Reverse(r.at));
+    Ok(list)
+}
+
+#[tauri::command]
+pub(crate) fn stop_run(app: AppHandle, st: State<'_, App>, key: String) {
+    if let Some(mut r) = st.runs.lock().unwrap().remove(&key) {
+        os::stop_tree(r.child.id());
+        let _ = r.child.wait();
+        past_state(&app, &r.view.id, "stopped");
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, folder: String) -> Result<RunOut, String> {
+    let folder = or_home(folder);
+    let key = run_key(&folder, &cmd);
+    let view = {
+        let st = app.state::<App>();
+        let mut runs = st.runs.lock().unwrap();
+        if let Some(r) = runs.get_mut(&key).and_then(|r| matches!(r.child.try_wait(), Ok(None)).then_some(r)) {
+            return Ok(RunOut { run: r.view.clone(), already: true, done: false, ok: true, output: String::new() });
+        }
+        let dir = app.path().app_data_dir().unwrap_or_else(|_| home().join(".rume")).join("runs");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let at = now();
+        let id = format!("r{at}");
+        let log = dir.join(format!("{id}.log"));
+        let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let child = os::own_group(in_shell(&cmd).current_dir(&folder))
+            .stdin(std::process::Stdio::null()).stdout(out).stderr(err).spawn().map_err(|e| e.to_string())?;
+        let title = if title.trim().is_empty() { cmd.clone() } else { title.trim().to_string() };
+        let view = RunView { id, key: key.clone(), title, cmd: cmd.clone(), folder: folder.clone(), at, log: log.slash(), doing: String::new() };
+        runs.insert(key.clone(), Run { view: view.clone(), child });
+        view
+    };
+    let entry = Past { id: view.id.clone(), at: view.at, request: view.title.clone(), folder: view.folder.clone(), cmd: view.cmd.clone(), state: "running".into(), opened: false };
+    change_past(&app, |l| l.push(entry));
+    let app2 = app.clone();
+    let k = key.clone();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        for _ in 0..30 {
+            let st = app2.state::<App>();
+            let mut runs = st.runs.lock().unwrap();
+            let Some(r) = runs.get_mut(&k) else { return None };
+            if let Ok(Some(s)) = r.child.try_wait() {
+                runs.remove(&k);
+                return Some(s.success());
+            }
+            drop(runs);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        None
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(ok) = status {
+        past_state(&app, &view.id, if ok { "ok" } else { "failed" });
+    }
+    if status.is_none() {
+        let (app2, k, done) = (app.clone(), key.clone(), view.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let st = app2.state::<App>();
+            let mut runs = st.runs.lock().unwrap();
+            let Some(r) = runs.get_mut(&k).filter(|r| r.view.id == done.id) else { return };
+            if let Ok(Some(s)) = r.child.try_wait() {
+                runs.remove(&k);
+                drop(runs);
+                past_state(&app2, &done.id, if s.success() { "ok" } else { "failed" });
+                let _ = app2.emit("run-done", (&done, s.success()));
+                return;
+            }
+        });
+    }
+    let text = std::fs::read_to_string(&view.log).unwrap_or_default();
+    let output = text.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    Ok(RunOut { run: view, already: false, done: status.is_some(), ok: status.unwrap_or(true), output })
+}
+
 pub fn run_key(folder: &str, cmd: &str) -> String {
     format!("{} :: {}", folder.trim_end_matches('/'), cmd.split_whitespace().collect::<Vec<_>>().join(" "))
 }
