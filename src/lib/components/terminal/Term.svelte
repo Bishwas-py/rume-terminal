@@ -38,6 +38,7 @@
     onfile: (path: string) => void;
   } = $props();
   let el: HTMLDivElement;
+  const screenRect = () => el.querySelector('.xterm-screen')?.getBoundingClientRect();
 
   const css = () => {
     const s = getComputedStyle(document.documentElement);
@@ -81,7 +82,7 @@
     window.addEventListener('pagehide', save);
     const send = (data: string) => invoke('pty_write', { id, data }).catch(() => {});
     el.addEventListener('webkitmouseforcedown', (e) => {
-      const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const screen = screenRect();
       if (!screen?.height) return;
       const [cw, ch] = [screen.width / term.cols, screen.height / term.rows];
       const row = Math.floor(((e as MouseEvent).clientY - screen.top) / ch);
@@ -100,7 +101,7 @@
     term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, sgrMode(false));
     term.attachCustomWheelEventHandler((e) => {
       if (!sgr || term.modes.mouseTrackingMode === 'none' || e.shiftKey) return true;
-      const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const screen = screenRect();
       if (!screen?.height) return true;
       const cell = screen.height / term.rows;
       const { lines, carry: left } = wheelLines(e.deltaY, e.deltaMode, cell, devicePixelRatio, term.rows, carry);
@@ -244,7 +245,7 @@
       clear: () => term.clear(),
       scroll: (to) => (to === 'top' ? term.scrollToTop() : to === 'bottom' ? term.scrollToBottom() : term.scrollPages(to === 'up' ? -1 : 1)),
       cursorRow: () => {
-        const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
+        const screen = screenRect();
         const height = screen ? screen.height / term.rows : 16;
         const b = term.buffer.active;
         return { top: el.offsetTop + (b.baseY + b.cursorY - b.viewportY) * height, height };
