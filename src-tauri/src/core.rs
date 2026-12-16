@@ -47,7 +47,7 @@ pub fn recent_sessions(kept: &HashMap<String, Kept>, n: usize) -> Vec<(String, S
 }
 
 pub fn session_hits(prompts: &[Prompt], kept: &HashMap<String, Kept>, query: &str, n: usize) -> Vec<SessionHit> {
-    let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::harness::is_agent(w)).collect();
+    let q: Vec<String> = words(query).into_iter().filter(|w| w.len() > 2 && !FILLER.contains(&w.as_str()) && !SESSION_WORDS.contains(&w.as_str()) && !crate::agents::registry::is_agent(w)).collect();
     if q.is_empty() {
         return vec![];
     }
@@ -1138,7 +1138,7 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
     let mut out = Vec::new();
     for (shell, tab) in shells {
         for top in kids.get(shell).into_iter().flatten() {
-            let Some(name) = crate::harness::of_cmd(&top.cmd).map(|h| h.bin) else {
+            let Some(name) = crate::agents::registry::of_cmd(&top.cmd).map(|h| h.bin) else {
                 if !SHELLS.contains(&prog(&top.cmd)) {
                     out.push(task(top, None, tab, ""));
                 }

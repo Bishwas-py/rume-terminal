@@ -1,21 +1,18 @@
 mod agents;
-mod answer;
-mod ask;
-mod commands;
+mod answers;
 mod core;
-mod harness;
 mod files;
 mod intent;
 mod os;
+mod terminal;
+mod themes;
 
 use os::{Shell, Slash};
-mod pty;
-mod themes;
-mod transcript;
-
-use agents::procs;
+use agents::registry;
+use agents::tabs::procs;
 use files::project_files;
-use ask::{ask_harness, bullets, harness};
+use agents::asking::{ask_harness, bullets, harness};
+use terminal::pty;
 
 use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
 use portable_pty::MasterPty;
@@ -56,7 +53,7 @@ struct App {
 
 fn history_files() -> Vec<PathBuf> {
     let h = home();
-    harness::ALL.iter().filter_map(|x| Some(x.root(&h).join(x.history?))).filter(|p| p.is_file()).collect()
+    registry::ALL.iter().filter_map(|x| Some(x.root(&h).join(x.history?))).filter(|p| p.is_file()).collect()
 }
 
 fn read_histories() -> (Vec<core::RecentFolder>, Vec<Prompt>, Vec<Option<std::time::SystemTime>>) {
@@ -84,7 +81,7 @@ fn fresh_prompts(st: &App) {
 fn kept_sessions(st: &App) -> HashMap<String, core::Kept> {
     let h = home();
     let mut cache = st.titles.lock().unwrap();
-    harness::newest_each(harness::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect::<Vec<_>>())
+    registry::newest_each(registry::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect::<Vec<_>>())
 }
 
 fn recent_commands(st: &App, bin: &str) -> Vec<String> {
@@ -102,7 +99,7 @@ fn alive(pid: u32) -> bool {
 fn resume_for(st: State<App>, session: String) -> Result<(String, Option<u32>), String> {
     let h = home();
     let kept = kept_sessions(&st).remove(&session).ok_or("that session is gone")?;
-    let agent = harness::named(&kept.harness).ok_or("unknown agent")?;
+    let agent = registry::named(&kept.harness).ok_or("unknown agent")?;
     let recent = recent_commands(&st, agent.bin);
     let cmd = agent.resume_command(&recent.iter().map(String::as_str).collect::<Vec<_>>(), &session).ok_or(format!("{} can't resume a session", agent.bin))?;
     Ok((cmd, agent.live_pid(&h, &session).filter(|p| alive(*p))))
@@ -176,7 +173,7 @@ struct Saved {
 }
 
 fn notes_files() -> Vec<&'static str> {
-    std::iter::once("AGENTS.md").chain(harness::notes_files()).collect()
+    std::iter::once("AGENTS.md").chain(registry::notes_files()).collect()
 }
 
 #[derive(Serialize)]
@@ -313,7 +310,7 @@ fn in_shell(cmd: &str) -> std::process::Command {
 fn bin_dirs() -> Vec<PathBuf> {
     let h = home();
     let mut dirs: Vec<PathBuf> = [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].iter().map(|p| h.join(p)).collect();
-    dirs.extend(harness::bin_dirs(&h));
+    dirs.extend(registry::bin_dirs(&h));
     dirs.extend(os::system_bins());
     dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     dirs
@@ -411,7 +408,7 @@ fn load(app: AppHandle, st: State<App>) -> Loaded {
 fn folder_key(st: &App, home: &Path, folder: &str) -> u64 {
     let p = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).map(|p| p.at).max().unwrap_or(0);
     let e = st.events.lock().unwrap().iter().filter(|e| e.folder == folder && e.cmd.is_some()).map(|e| e.at).max().unwrap_or(0);
-    let chat = harness::saved_in(home, folder, 1).first().map_or(0, |s| s.at);
+    let chat = registry::saved_in(home, folder, 1).first().map_or(0, |s| s.at);
     p.max(e).max(chat)
 }
 
@@ -451,7 +448,7 @@ async fn statements(app: AppHandle, folders: Vec<String>, harness: String) -> Re
 async fn asked_statement(st: &App, folder: &str, harness: &str) -> Option<String> {
     let prompts: Vec<String> = st.prompts.lock().unwrap().iter().filter(|p| p.folder == folder).rev().take(12).map(|p| format!("- asked: {}", p.text.chars().take(240).collect::<String>())).collect();
     let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(10).map(|c| format!("- ran: {c}")).collect();
-    let chats: Vec<String> = harness::saved_in(&home(), folder, 3).into_iter().rev().map(|s| format!("- chatted with an agent: {}", s.name.chars().take(240).collect::<String>())).collect();
+    let chats: Vec<String> = registry::saved_in(&home(), folder, 3).into_iter().rev().map(|s| format!("- chatted with an agent: {}", s.name.chars().take(240).collect::<String>())).collect();
     let lines: Vec<String> = prompts.into_iter().rev().chain(cmds.into_iter().rev()).chain(chats).collect();
     let prompt = format!(
         "This is what someone did in their project folder \"{}\", oldest first:\n{}\n\nWrite one sentence that tells them, when they come back, where this work stands: what they were after, and the last concrete thing that happened. Name one real fact from the list. Say only what the list proves. No preamble, no quotes, no markdown, under 26 words.",
@@ -625,10 +622,10 @@ fn save_log(app: AppHandle, log: Vec<Entry>) -> Result<(), String> {
     write_saved(&app, &s)
 }
 
-static QUESTIONS: std::sync::OnceLock<intent::Matcher> = std::sync::OnceLock::new();
+static QUESTIONS: std::sync::OnceLock<intent::matcher::Matcher> = std::sync::OnceLock::new();
 
 fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
-    let prefixes: Vec<&str> = harness::ALL.iter().filter_map(|h| h.images).collect();
+    let prefixes: Vec<&str> = registry::ALL.iter().filter_map(|h| h.images).collect();
     let mut roots = vec![PathBuf::from("/private/tmp"), std::env::temp_dir()];
     roots.dedup();
     let dirs = roots.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
@@ -649,7 +646,7 @@ fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
 }
 
 #[tauri::command]
-async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, made: Vec<(String, u64, String)>) -> Option<answer::Answer> {
+async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, made: Vec<(String, u64, String)>) -> Option<answers::Answer> {
     let st = app.state::<App>();
     let (events, prompts) = (st.events.lock().unwrap().clone(), st.prompts.lock().unwrap().clone());
     tauri::async_runtime::spawn_blocking(move || {
@@ -657,8 +654,8 @@ async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, 
         folders.sort();
         folders.dedup();
         let images = pasted_images(&folders);
-        let k = answer::Known { now: now(), today, here: or_home(folder), folders, events, prompts, images, made };
-        answer::answer(QUESTIONS.get_or_init(answer::questions), &query, &k)
+        let k = answers::Known { now: now(), today, here: or_home(folder), folders, events, prompts, images, made };
+        answers::answer(QUESTIONS.get_or_init(answers::questions), &query, &k)
     })
     .await
     .ok()
@@ -996,7 +993,7 @@ async fn palette_home(app: AppHandle, current: String) -> Result<Vec<Item>, ()> 
 }
 
 fn recent_work(folder: &str) -> Option<String> {
-    harness::saved_in(&home(), folder, 5).into_iter().find_map(|s| s.title)
+    registry::saved_in(&home(), folder, 5).into_iter().find_map(|s| s.title)
         .map(|t| cap_about(&t, ABOUT_MAX)).filter(|t| !t.is_empty())
 }
 
@@ -1095,7 +1092,7 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 
 #[tauri::command]
 async fn tune(request: String, current: serde_json::Value, themes: Vec<String>, harness: String) -> Result<serde_json::Value, String> {
-    if let Some(patch) = intent::settings_patch(&request, &current, &themes) {
+    if let Some(patch) = intent::settings_words::settings_patch(&request, &current, &themes) {
         return Ok(patch);
     }
     if harness.is_empty() {
@@ -1341,7 +1338,7 @@ struct SavedSession {
 #[tauri::command]
 async fn folder_sessions(folder: String) -> Vec<SavedSession> {
     tauri::async_runtime::spawn_blocking(move || {
-        harness::saved_in(&home(), &folder, 12).into_iter()
+        registry::saved_in(&home(), &folder, 12).into_iter()
             .filter(|s| !s.name.is_empty())
             .map(|s| SavedSession { file: s.file.slash(), name: s.name, at: s.at })
             .collect()
@@ -1381,7 +1378,7 @@ async fn folder_tasks(st: State<'_, App>, folder: String, ai: String) -> Result<
         let ports: HashMap<u32, Vec<u16>> = os::listening().into_iter().filter(|(p, _)| pids.contains(p)).collect();
         let mut tasks = find_tasks(&procs, &shells, &files, &ports);
         for t in &mut tasks {
-            t.name = agents::run_label(&t.cmd, t.secs, &ai, &folder);
+            t.name = agents::tabs::run_label(&t.cmd, t.secs, &ai, &folder);
         }
         tasks
     })
@@ -1451,7 +1448,7 @@ pub fn run() {
         .on_menu_event(|app, e| {
             let _ = app.emit("menu", e.id().as_ref());
         })
-        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, commands::understand, commands::is_action, follow_folders, ask::quick_question, agents::carry_chat, agents::agent_in_tab, agents::tab_names, agents::tab_busy, agents::copy_last_block, agents::copy_text, agents::paste_text, agents::session_assets, resume_for, look_up, commands::teach, run_command, stop_run, history, history_opened, running_commands, ask::ready_harness, git_ready, install_git, projects, themes::themes, themes::theme_css, themes::set_theme, themes::copy_theme, themes::install_theme, themes::tint, themes::colors, quit_now, kept_page, commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_parsed, pty::pty_resize, pty::pty_close, pty::move_tab, find, ask::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::is_folder, files::read_file, files::write_file, files::file_diff])
+        .invoke_handler(tauri::generate_handler![platform, load, save_log, save_image, copy_image, dropped_paths, palette_home, clone_repo, command_for, intent::commands::understand, intent::commands::is_action, follow_folders, agents::asking::quick_question, agents::tabs::carry_chat, agents::tabs::agent_in_tab, agents::tabs::tab_names, agents::tabs::tab_busy, agents::tabs::copy_last_block, agents::tabs::copy_text, agents::tabs::paste_text, agents::tabs::session_assets, resume_for, look_up, intent::commands::teach, run_command, stop_run, history, history_opened, running_commands, agents::asking::ready_harness, git_ready, install_git, projects, themes::commands::themes, themes::commands::theme_css, themes::commands::set_theme, themes::commands::copy_theme, themes::commands::install_theme, themes::commands::tint, themes::commands::colors, quit_now, kept_page, intent::commands::phrases, answer_here, add_folder, index, statements, suggest_now, set_settings, tune, prompt_extra, hide_folder, pty::pty_open, pty::pty_write, pty::pty_parsed, pty::pty_resize, pty::pty_close, pty::move_tab, find, agents::asking::ask,folder_sessions, folder_tasks, files::read_log, files::open_file, files::peek, files::is_folder, files::read_file, files::write_file, files::file_diff])
         .build(tauri::generate_context!())
         .expect("error while running Rume")
         .run(|_, e| if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
@@ -1471,7 +1468,7 @@ mod tests {
         assert_eq!(s.hidden, ["C:/old"]);
         assert_eq!(parse_saved_on(false, r#"{"folders":["/p/alpha"]}"#).folders, ["/p/alpha"]);
     }
-    use crate::ask::{answer_args, answers, qq_prompt, Tab};
+    use crate::agents::asking::{answer_args, answers, qq_prompt, Tab};
     use crate::files::diff_of;
 
     #[test]

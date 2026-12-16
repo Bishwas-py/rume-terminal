@@ -417,7 +417,7 @@ pub fn at_prompt(master: &dyn portable_pty::MasterPty, shell: u32) -> bool {
         // no terminal process groups: the shell is at its prompt when nothing runs under it.
         // Listing every process takes a while on Windows, so a list up to 1.5 s old is used.
         let _ = master;
-        !crate::agents::procs_within(std::time::Duration::from_millis(1500)).iter().any(|p| p.ppid == shell)
+        !crate::agents::tabs::procs_within(std::time::Duration::from_millis(1500)).iter().any(|p| p.ppid == shell)
     }
 }
 

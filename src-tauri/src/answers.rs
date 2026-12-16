@@ -1,5 +1,5 @@
 use crate::core::{ago, name_of, Event, Prompt};
-use crate::intent::Matcher;
+use crate::intent::matcher::Matcher;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ const IMAGE: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"];
 const RUNNERS: &[&str] = &["npm", "run", "git", "bun", "yarn", "pnpm", "cargo", "make", "python", "python3", "sudo", "npx", "bunx", "go", "the"];
 
 pub fn questions() -> Matcher {
-    Matcher::from_json(include_str!("../questions.json"))
+    Matcher::from_json(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/questions.json")))
 }
 
 pub fn answer(m: &Matcher, text: &str, k: &Known) -> Option<Answer> {

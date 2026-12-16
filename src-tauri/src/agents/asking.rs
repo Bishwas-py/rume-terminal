@@ -1,26 +1,27 @@
-use crate::agents::{live_agent, shell_of};
+use crate::agents::registry;
+use crate::agents::tabs::{live_agent, shell_of};
+use crate::agents::transcript;
 use crate::os;
-use crate::harness::{self};
-use crate::{bin_dirs, find_bin, folder_context, home, name_of, named_folder, nearest_dir, or_home, shell_name, short_error, transcript, App, Item};
+use crate::{bin_dirs, find_bin, folder_context, home, name_of, named_folder, nearest_dir, or_home, shell_name, short_error, App, Item};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tauri::State;
 
 pub(crate) fn harness() -> String {
-    harness::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())
+    registry::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())
 }
 
 pub(crate) fn harness_args(h: &str) -> Vec<&'static str> {
-    harness::named(h).map(|x| x.ask.to_vec()).unwrap_or_default()
+    registry::named(h).map(|x| x.ask.to_vec()).unwrap_or_default()
 }
 
 pub(crate) fn answer_args(h: &str) -> Vec<&'static str> {
-    harness::named(h).map(|x| x.answer.to_vec()).unwrap_or_default()
+    registry::named(h).map(|x| x.answer.to_vec()).unwrap_or_default()
 }
 
-fn answering() -> impl Iterator<Item = &'static harness::Harness> {
-    harness::ALL.iter().filter(|h| !h.ask.is_empty())
+fn answering() -> impl Iterator<Item = &'static registry::Harness> {
+    registry::ALL.iter().filter(|h| !h.ask.is_empty())
 }
 
 pub(crate) fn answers(bin: &Path, args: &[&str], prompt: &str, limit: Duration) -> bool {
@@ -29,7 +30,7 @@ pub(crate) fn answers(bin: &Path, args: &[&str], prompt: &str, limit: Duration) 
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
         .spawn() else { return false };
     if let Some(mut i) = child.stdin.take() {
-        let _ = i.write_all(format!("{}{prompt}", harness::ASKED_BY_RUME).as_bytes());
+        let _ = i.write_all(format!("{}{prompt}", registry::ASKED_BY_RUME).as_bytes());
     }
     let start = Instant::now();
     loop {
@@ -70,7 +71,7 @@ fn run_harness(h: &str, prompt: &str, args: &[&str], dir: &Path) -> Result<Strin
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| short_error(h, &e.to_string()))?;
-    child.stdin.take().ok_or("no stdin")?.write_all(format!("{}{prompt}", harness::ASKED_BY_RUME).as_bytes()).map_err(|e| e.to_string())?;
+    child.stdin.take().ok_or("no stdin")?.write_all(format!("{}{prompt}", registry::ASKED_BY_RUME).as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| short_error(h, &e.to_string()))?;
     if !out.status.success() {
         return Err(short_error(h, &String::from_utf8_lossy(&out.stderr)));

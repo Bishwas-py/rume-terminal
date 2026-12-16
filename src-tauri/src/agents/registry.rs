@@ -1,5 +1,6 @@
 use crate::core::{self, Kept, Proc};
-use crate::{os, transcript};
+use crate::agents::transcript;
+use crate::os;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

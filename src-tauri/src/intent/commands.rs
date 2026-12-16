@@ -1,11 +1,14 @@
 use crate::os::{self, Slash};
-use crate::{core, git_in, home, intent, or_home, project_tools, saved_path};
+use crate::intent::act::{self, Act, Here, Needs};
+use crate::intent::matcher::{Matcher, Ranked};
+use crate::intent::settings_words::{imperative, settings_patch, SETTINGS_SAYS};
+use crate::{core, git_in, home, or_home, project_tools, saved_path};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::AppHandle;
 
-static MATCHER: std::sync::OnceLock<Mutex<intent::Matcher>> = std::sync::OnceLock::new();
+static MATCHER: std::sync::OnceLock<Mutex<Matcher>> = std::sync::OnceLock::new();
 
 fn taught_path(app: &AppHandle) -> PathBuf {
     saved_path(app).with_file_name("taught.json")
@@ -15,8 +18,8 @@ fn read_taught(app: &AppHandle) -> Vec<(String, String)> {
     std::fs::read_to_string(taught_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-fn matcher(app: &AppHandle) -> &'static Mutex<intent::Matcher> {
-    MATCHER.get_or_init(|| Mutex::new(intent::Matcher::with(&read_taught(app))))
+fn matcher(app: &AppHandle) -> &'static Mutex<Matcher> {
+    MATCHER.get_or_init(|| Mutex::new(Matcher::with(&read_taught(app))))
 }
 
 fn listening_ports(dir: &Path) -> Vec<u16> {
@@ -35,9 +38,9 @@ fn installed_apps() -> Vec<String> {
     os::apps()
 }
 
-pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, needs: intent::Needs) -> intent::Here {
+pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, needs: Needs) -> Here {
     let dir = PathBuf::from(or_home(folder.into()));
-    let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
+    let mut h = Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
     if needs.git {
         let git = git_in(&dir);
         h.git = crate::git().is_some();
@@ -56,21 +59,21 @@ pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, ne
     h
 }
 
-fn resolve_here(id: &str, request: &str, folder: &str, projects: Vec<String>, seen: Vec<String>) -> intent::Act {
-    intent::resolve(id, request, &here_in(folder, projects, seen, intent::needs(id)))
+fn resolve_here(id: &str, request: &str, folder: &str, projects: Vec<String>, seen: Vec<String>) -> Act {
+    act::resolve(id, request, &here_in(folder, projects, seen, act::needs(id)))
 }
 
 #[derive(Serialize)]
 pub(crate) struct Understood {
     id: String,
-    act: Option<intent::Act>,
-    unsure: Vec<intent::Ranked>,
+    act: Option<Act>,
+    unsure: Vec<Ranked>,
 }
 
 #[tauri::command]
 pub(crate) fn phrases(app: AppHandle, scope: String) -> Vec<String> {
     match scope.as_str() {
-        "settings" => intent::SETTINGS_SAYS.iter().map(|s| s.to_string()).collect(),
+        "settings" => SETTINGS_SAYS.iter().map(|s| s.to_string()).collect(),
         "command" => matcher(&app).lock().unwrap().phrases().into_iter().map(|(_, s)| s).collect(),
         _ => Vec::new(),
     }
@@ -78,10 +81,10 @@ pub(crate) fn phrases(app: AppHandle, scope: String) -> Vec<String> {
 
 #[tauri::command]
 pub(crate) fn is_action(app: AppHandle, query: String) -> Option<&'static str> {
-    if intent::settings_patch(&query, &serde_json::json!({}), &[]).is_some_and(|p| p.as_object().is_some_and(|o| !o.is_empty())) {
+    if settings_patch(&query, &serde_json::json!({}), &[]).is_some_and(|p| p.as_object().is_some_and(|o| !o.is_empty())) {
         return Some("settings");
     }
-    (intent::imperative(&query) || matcher(&app).lock().unwrap().pick(&query).is_ok()).then_some("command")
+    (imperative(&query) || matcher(&app).lock().unwrap().pick(&query).is_ok()).then_some("command")
 }
 
 #[tauri::command]
@@ -98,13 +101,13 @@ pub(crate) async fn understand(app: AppHandle, request: String, folder: String, 
 }
 
 #[tauri::command]
-pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<intent::Act, String> {
+pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<Act, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut taught = read_taught(&app);
         taught.retain(|(t, _)| t != &request);
         taught.push((request.clone(), id.clone()));
         let _ = std::fs::write(taught_path(&app), serde_json::to_string(&taught).unwrap_or_default());
-        *matcher(&app).lock().unwrap() = intent::Matcher::with(&taught);
+        *matcher(&app).lock().unwrap() = Matcher::with(&taught);
         resolve_here(&id, &request, &folder, projects, seen)
     })
     .await
@@ -117,6 +120,6 @@ mod tests {
 
     #[test]
     fn the_action_bar_knows_which_os_it_builds_commands_for() {
-        assert_eq!(here_in("", vec![], vec![], intent::Needs::default()).win, os::WINDOWS);
+        assert_eq!(here_in("", vec![], vec![], Needs::default()).win, os::WINDOWS);
     }
 }
