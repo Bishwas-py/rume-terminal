@@ -1,6 +1,17 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf } from './tabs';
+import { dropAt, folderOfTab, insertAfter, keepOrder, moved, newTabId, shiftOf, shortTitle } from './tab-order';
+
+test('a new tab id is its folder and the time it opened, and leads back to the folder', () => {
+  expect(newTabId('/p/alpha', 1700)).toBe('/p/alpha\u00011700');
+  expect(folderOfTab(newTabId('/p/alpha', 1700))).toBe('/p/alpha');
+  expect(folderOfTab('/p/alpha')).toBe('/p/alpha');
+});
+
+test('a side tab title stops at 24 characters', () => {
+  expect(shortTitle('a'.repeat(24))).toBe('a'.repeat(24));
+  expect(shortTitle('a'.repeat(25))).toBe(`${'a'.repeat(23)}…`);
+});
 
 test('a new tab lands right after the one you are on, or at the end if that one is unknown', () => {
   expect(insertAfter(['a', 'b', 'c'], 'a', 'n')).toEqual(['a', 'n', 'b', 'c']);
@@ -36,12 +47,4 @@ describe('dragging a tab', () => {
     expect(moved(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd']);
     expect(moved(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
   });
-});
-
-test('the suggestion panel shows only on an empty prompt, below the cursor unless that runs off the screen', () => {
-  const at = { top: 100, height: 20, count: 4, screenH: 600 };
-  expect(picksTop({ ...at, atPrompt: false })).toBeNull();
-  expect(picksTop({ ...at, atPrompt: true, count: 0 })).toBeNull();
-  expect(picksTop({ ...at, atPrompt: true })).toBe(120);
-  expect(picksTop({ ...at, atPrompt: true, top: 550 })).toBe(450);
 });

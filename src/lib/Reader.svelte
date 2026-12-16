@@ -8,6 +8,8 @@
   import { relativeTo } from '$lib/paths';
   import { createEditor, nextMatch } from '$lib/editor';
   import { markdownHtml } from '$lib/markdown';
+  import { changedLines, countChanges } from '$lib/diff';
+  import { FIND_IN_FILE } from '$lib/app-events';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import DOMPurify from 'dompurify';
 
@@ -93,11 +95,8 @@
 
   const rel = $derived(relativeTo(path, folder));
   const saveKey = $derived(keyLabel('CmdOrCtrl+S'));
-  const changes = $derived(
-    (diff ?? '').split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|similarity|rename )/.test(l)).filter(Boolean),
-  );
-  const added = $derived(changes.filter((l) => l.startsWith('+')).length);
-  const removed = $derived(changes.filter((l) => l.startsWith('-')).length);
+  const changes = $derived(changedLines(diff));
+  const { added, removed } = $derived(countChanges(changes));
 
   onMount(() => {
     const pull = async () => {
@@ -116,10 +115,10 @@
     };
     pull();
     const t = setInterval(pull, 1500);
-    window.addEventListener('rume-find', find);
+    window.addEventListener(FIND_IN_FILE, find);
     return () => {
       clearInterval(t);
-      window.removeEventListener('rume-find', find);
+      window.removeEventListener(FIND_IN_FILE, find);
       editor?.destroy();
     };
   });

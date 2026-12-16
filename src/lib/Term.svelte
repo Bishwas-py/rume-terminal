@@ -1,11 +1,7 @@
-<script module lang="ts">
-  export const screenKey = (id: string) => `rume-screen-${id}`;
-</script>
-
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SerializeAddon } from '@xterm/addon-serialize';
-  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { invoke } from '@tauri-apps/api/core';
   import { Terminal, type IDecoration, type IMarker } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import { SearchAddon } from '@xterm/addon-search';
@@ -19,23 +15,10 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
   import { promptLabel, slash } from '$lib/os.svelte';
-
-  export type TermApi = {
-    write: (d: string, done?: () => void) => void;
-    text: (lines: number) => string;
-    selection: () => string;
-    unselect: () => void;
-    paste: (text: string) => void;
-    find: (q: string, back?: boolean) => void;
-    focus: () => void;
-    selectAll: () => void;
-    clear: () => void;
-    scroll: (to: 'top' | 'bottom' | 'up' | 'down') => void;
-    cursorRow: () => { top: number; height: number };
-    atPrompt: () => boolean;
-    atShell: () => boolean;
-  };
-  export type Pick = { cmd: string; why: string };
+  import { openLink } from '$lib/links';
+  import { assetSrc } from '$lib/assets';
+  import { THEME_CHANGED } from '$lib/app-events';
+  import { cellAt, fileLinks, hexColors, macKeySequence, screenKey, xtermLook, type Pick, type TermApi } from '$lib/terminal-text';
 
   let { id, visible, folder, icon, category, harness, showRow, register, onopen, onsize, onprompt, oncwd, intercept, onfile }: {
     id: string;
@@ -55,45 +38,27 @@
   } = $props();
   let el: HTMLDivElement;
 
-  const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
   const css = () => {
     const s = getComputedStyle(document.documentElement);
-    const v = (n: string) => s.getPropertyValue(n).trim();
-    const palette = Object.fromEntries(
-      ANSI.flatMap((c) => [[c, v(`--ansi-${c}`)], [`bright${c[0].toUpperCase()}${c.slice(1)}`, v(`--ansi-bright-${c}`)]]).filter(([, x]) => x),
-    );
-    return {
-      theme: { background: '#00000000', foreground: v('--term-fg'), cursor: v('--term-cursor'), cursorAccent: v('--term-bg'), selectionBackground: v('--term-sel'), ...palette },
-      fontFamily: v('--term-font'),
-      fontSize: parseFloat(v('--term-font-size')) || 13,
-    };
-  };
-
-  const MAC_KEYS: Record<string, string> = {
-    'meta+ArrowLeft': '\x01',
-    'meta+ArrowRight': '\x05',
-    'meta+Backspace': '\x15',
-    'alt+ArrowLeft': '\x1bb',
-    'alt+ArrowRight': '\x1bf',
-    'alt+Backspace': '\x1b\x7f',
+    return xtermLook((n) => s.getPropertyValue(n).trim());
   };
 
   onMount(() => {
     const dark = matchMedia('(prefers-color-scheme: dark)');
     const term = new Terminal({ ...css(), lineHeight: 1.25, cursorBlink: true, scrollback: 20000, allowProposedApi: true, allowTransparency: true,
-      linkHandler: { activate: (_e, uri) => openUrl(uri).catch(() => {}), allowNonHttpProtocols: false } });
+      linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false } });
     const fit = new FitAddon();
     const search = new SearchAddon();
     term.loadAddon(fit);
     term.loadAddon(search);
-    term.loadAddon(new WebLinksAddon((_e, uri) => openUrl(uri).catch(() => {})));
+    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)));
     term.registerLinkProvider({
       provideLinks(y, done) {
         const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
-        const links = [...line.matchAll(/(?<![\w/:.@-])(?:file:\/\/\/|~\/|\.{1,2}\/|\/)?(?:[\w@%+-][\w@.%+-]*\/)*[\w@%+-][\w@%+-]*\.[A-Za-z][\w]{0,7}(?![\w/(])/g)].map((m) => ({
-          range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
-          text: m[0],
-          activate: () => m[0].startsWith('file://') ? openUrl(m[0]).catch(() => {}) : onfile(/^[~/]/.test(m[0]) ? m[0] : joinRelative(info.cwd, m[0])),
+        const links = fileLinks(line).map(({ start, text }) => ({
+          range: { start: { x: start + 1, y }, end: { x: start + text.length, y } },
+          text,
+          activate: () => text.startsWith('file://') ? openLink(text) : onfile(/^[~/]/.test(text) ? text : joinRelative(info.cwd, text)),
         }));
         done(links.length ? links : undefined);
       },
@@ -139,16 +104,14 @@
       const cell = screen.height / term.rows;
       const { lines, carry: left } = wheelLines(e.deltaY, e.deltaMode, cell, devicePixelRatio, term.rows, carry);
       carry = left;
-      const col = Math.min(term.cols, Math.max(1, Math.ceil((e.clientX - screen.left) / (screen.width / term.cols))));
-      const row = Math.min(term.rows, Math.max(1, Math.ceil((e.clientY - screen.top) / cell)));
+      const { col, row } = cellAt(screen, term.cols, term.rows, e.clientX, e.clientY);
       if (lines) send(wheelReport(lines, col, row));
       e.preventDefault();
       return false;
     });
     term.attachCustomKeyEventHandler((e) => {
       if (intercept(id, e)) return false;
-      const mod = e.metaKey ? 'meta+' : e.altKey ? 'alt+' : '';
-      const seq = mod && MAC_KEYS[mod + e.key];
+      const seq = macKeySequence(e);
       if (seq) {
         if (e.type === 'keydown') send(seq);
         return false;
@@ -171,7 +134,7 @@
       size();
     });
     dark.addEventListener('change', onScheme);
-    window.addEventListener('rume-theme', onScheme);
+    window.addEventListener(THEME_CHANGED, onScheme);
     const ro = new ResizeObserver(size);
     ro.observe(el);
     fit.fit();
@@ -212,7 +175,7 @@
         const row = Object.assign(document.createElement('div'), { className: 'brow' });
         node.append(row);
         const home = inside(at.cwd, folder);
-        if (icon && home) row.append(Object.assign(document.createElement('img'), { src: convertFileSrc(icon), alt: '' }));
+        if (icon && home) row.append(Object.assign(document.createElement('img'), { src: assetSrc(icon), alt: '' }));
         else row.append(Object.assign(document.createElement('span'), { className: 'cat', innerHTML: svg(home ? category : 'folder') }));
         row.append(span(promptLabel(at.cwd, folder), 'name'));
         if (at.branch) row.append(span(` ${at.branch}${at.dirty ? '*' : ''}`, 'branch'));
@@ -230,7 +193,6 @@
       return true;
     });
 
-    const HEX = /#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z])/g;
     const seen = new Map<string, () => boolean>();
     let scan = 0;
     const swatches = () => {
@@ -241,21 +203,21 @@
         for (let y = b.viewportY; y < b.viewportY + term.rows; y++) {
           const text = b.getLine(y)?.translateToString(true) ?? '';
           if (!text.includes('#')) continue;
-          for (const m of text.matchAll(HEX)) {
-            const key = `${y}:${m.index}:${m[0]}`;
+          for (const { start, text: hex } of hexColors(text)) {
+            const key = `${y}:${start}:${hex}`;
             if (seen.has(key)) continue;
             const marker = term.registerMarker(y - (b.baseY + b.cursorY));
-            const deco = marker && term.registerDecoration({ marker, x: m.index!, width: m[0].length, layer: 'top' });
+            const deco = marker && term.registerDecoration({ marker, x: start, width: hex.length, layer: 'top' });
             if (!deco) continue;
             seen.set(key, () => {
-              const live = (b.getLine(marker.line)?.translateToString(true) ?? '').slice(m.index!, m.index! + m[0].length) === m[0];
+              const live = (b.getLine(marker.line)?.translateToString(true) ?? '').slice(start, start + hex.length) === hex;
               if (!live) { deco.dispose(); marker.dispose(); }
               return live;
             });
             deco.onRender((node) => {
               node.classList.add('hex');
-              node.style.setProperty('--c', m[0]);
-              node.style.setProperty('--n', String(m[0].length));
+              node.style.setProperty('--c', hex);
+              node.style.setProperty('--n', String(hex.length));
             });
           }
         }
@@ -299,7 +261,7 @@
       clearInterval(saver);
       window.removeEventListener('pagehide', save);
       dark.removeEventListener('change', onScheme);
-      window.removeEventListener('rume-theme', onScheme);
+      window.removeEventListener(THEME_CHANGED, onScheme);
       register(id, null);
       term.dispose();
     };

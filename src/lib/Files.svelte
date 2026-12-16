@@ -1,10 +1,6 @@
-<script module lang="ts">
-  export type Asset = { folder: string; path: string; name: string; kind: string; size: number; at: number; by: string };
-  export const ASSET = 'text/x-rume-asset';
-</script>
-
 <script lang="ts">
-  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { invoke } from '@tauri-apps/api/core';
+  import { ASSET, assetSrc, type Asset } from '$lib/assets';
   import { copyText } from '$lib/copy.svelte';
   import { os } from '$lib/os.svelte';
   import { ago, bytes } from '$lib/format';
@@ -15,7 +11,7 @@
   const sel = $derived(list.find((a) => a.path === picked) ?? list[0]);
   const open = (path: string, reveal = false) =>
     invoke('open_file', { path, reveal }).then(() => (failed = ''), (e) => (failed = String(e) || "couldn't open it"));
-  const src = (a: Asset) => `${convertFileSrc(a.path)}?v=${a.at}`;
+  const src = (a: Asset) => assetSrc(a.path, a.at);
 </script>
 
 {#if !list.length}

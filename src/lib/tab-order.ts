@@ -1,10 +1,10 @@
-export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
+const SEP = '\u0001';
 
-export function picksTop({ atPrompt, top, height, count, screenH }: { atPrompt: boolean; top: number; height: number; count: number; screenH: number }) {
-  if (!atPrompt || !count) return null;
-  const tall = (count + 1) * height;
-  return top + height + tall > screenH ? top - tall : top + height;
-}
+export const newTabId = (folder: string, key: string | number = Date.now()) => folder + SEP + key;
+export const folderOfTab = (id: string) => id.split(SEP)[0];
+export const shortTitle = (title: string) => (title.length > 24 ? `${title.slice(0, 23)}…` : title);
+
+export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
 
 export const insertAfter = (items: string[], after: string, id: string) => {
   const i = items.indexOf(after);

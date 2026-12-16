@@ -3,9 +3,8 @@
   import { digits } from '$lib/digits';
   import { digitKey, keyOf } from '$lib/os.svelte';
   import { wrapIndex } from '$lib/list-index';
-  import { textSize } from '$lib/zoom';
-
-  export type Settings = { see_through: number; font_size: number; panel_size: number; fit_screen: boolean; screen_sizes: Record<string, { font_size: number; panel_size: number }>; font: string; suggest_on_open: boolean; prompt_row: boolean; combined_tabs: boolean; ai: boolean; bg: string };
+  import { panelSize, textSize } from '$lib/zoom';
+  import { seeThrough, type Settings } from '$lib/settings-values';
 
   let { settings, found, themes: all, theme, panels, onchange, ontheme, onbg, onpanel, onclose }: {
     settings: Settings;
@@ -44,9 +43,9 @@
     { label: 'theme', change: (d) => ontheme(step(themes, theme, d)) },
     { label: 'background', change: (d) => onbg(step(swatches, settings.bg, d)) },
     { label: 'text size', change: (d) => set('font_size', textSize(size + d)) },
-    { label: 'interface size', change: (d) => set('panel_size', Math.min(200, Math.max(50, panel + d * 10))) },
+    { label: 'interface size', change: (d) => set('panel_size', panelSize(panel + d * 10)) },
     { label: 'font', change: (d) => set('font', step(fonts, settings.font, d)) },
-    { label: 'see-through', change: (d) => set('see_through', Math.min(60, Math.max(0, settings.see_through + d * 5))) },
+    { label: 'see-through', change: (d) => set('see_through', seeThrough(settings.see_through + d * 5)) },
     { label: 'fit to screen', change: () => set('fit_screen', !settings.fit_screen) },
     { label: 'suggestions', change: () => set('suggest_on_open', !settings.suggest_on_open) },
     { label: 'prompt row', change: () => set('prompt_row', !settings.prompt_row) },

@@ -2,7 +2,7 @@
   import '../app.css';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow, currentMonitor, LogicalSize } from '@tauri-apps/api/window';
   import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
@@ -11,10 +11,13 @@
   import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
   import TaskLog from '$lib/TaskLog.svelte';
   import Reader from '$lib/Reader.svelte';
-  import Term, { type TermApi, type Pick, screenKey } from '$lib/Term.svelte';
+  import Term from '$lib/Term.svelte';
+  import { screenKey, type Pick, type TermApi } from '$lib/terminal-text';
   import { snapshot, unpack } from '$lib/restore';
-  import Search, { type Item, type Did, type Thinking, type Later } from '$lib/Search.svelte';
-  import SettingsBox, { type Settings } from '$lib/Settings.svelte';
+  import Search from '$lib/Search.svelte';
+  import type { Did, Item, Later, Thinking } from '$lib/search-scopes';
+  import SettingsBox from '$lib/Settings.svelte';
+  import { changeSummary, DEFAULT_SETTINGS, knownSettings, normalizedSettings, type Settings } from '$lib/settings-values';
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
@@ -23,20 +26,26 @@
   import { base, ownerOf, parentOf, projectAt } from '$lib/paths';
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
-  import { activityText, ago as agoAt, dayLabel, droppedText, duration, shellPath, singleQuoted, timeOfDay } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf } from '$lib/tabs';
+  import { activityText, ago as agoAt, dayLabel, droppedText, duration, shellPath, timeOfDay } from '$lib/format';
+  import { notificationFor, type Finished, type Notice } from '$lib/notice-text';
+  import { agentCommand, handoffText, pathText, requestKey } from '$lib/agent-reply';
+  import { dropAt, folderOfTab, insertAfter, keepOrder, moved, newTabId, shiftOf, shortTitle } from '$lib/tab-order';
+  import { menuAt, picksTop, tooltipAt } from '$lib/placement';
   import { busyNote, closeWarnText, quitWarnText, tabState, working, type Busy } from '$lib/busy';
   import { asksForInput } from '$lib/ansi';
   import { selectAllIn } from '$lib/editor';
-  import Files, { ASSET, type Asset } from '$lib/Files.svelte';
+  import Files from '$lib/Files.svelte';
+  import { ASSET, assetSrc, type Asset } from '$lib/assets';
   import { carryEntry, droppedEntry, segments, type Entry } from '$lib/thoughts';
   import { imageFiles, saveImage } from '$lib/images';
+  import { ASSETS_HEIGHT, KEPT_TABS, OLD_FONT, shownKey, storedFlag, storedNumber, storeFlag, widthKey } from '$lib/storage';
+  import { announceResize, announceTheme, findInFile, pickDigit, scrollIntoViewSoon } from '$lib/app-events';
+  import { clampSize, dragToResize } from '$lib/pointer-drag';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
 
   const BUILT_IN = ['system', 'paper', 'night', 'focus'];
-  const SEP = '\u0001';
-  const folderOf = (id: string) => Object.keys(tabs).find((f) => tabs[f].includes(id)) ?? id.split(SEP)[0];
+  const folderOf = (id: string) => Object.keys(tabs).find((f) => tabs[f].includes(id)) ?? folderOfTab(id);
 
   let folders = $state<Folder[]>([]);
   let current = $state('');
@@ -86,14 +95,14 @@
     else if (choices?.length) {
       const i = choices.findIndex((c) => c.key === chosen);
       chosen = choices[clampIndex(i + (e.key === 'ArrowUp' ? -1 : 1), choices.length)].key;
-      requestAnimationFrame(() => document.querySelector('.sessions .on')?.scrollIntoView({ block: 'nearest' }));
+      scrollIntoViewSoon('.sessions .on');
     }
     return true;
   }
   async function openLink(from: string, to: string) {
     if (!(await invoke<string | null>('agent_in_tab', { id: active[to] ?? to }).catch(() => null))) {
       select(to);
-      return void setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: singleQuoted(from) + ' ' }), 200);
+      return void setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: pathText(from) }), 200);
     }
     link = { from, to, on: sid };
     choices = null;
@@ -105,15 +114,15 @@
   let themes = $state({ dir: '', list: [] as string[], current: 'system' });
   let themeOpen = $state(false);
   let maximized = $state(false);
-  let settings = $state<Settings>({ see_through: 5, font_size: 0, panel_size: 0, fit_screen: false, screen_sizes: {}, font: '', suggest_on_open: true, prompt_row: true, combined_tabs: false, ai: true, bg: '' });
+  let settings = $state<Settings>({ ...DEFAULT_SETTINGS });
   const agent = $derived(settings.ai === false ? null : found);
   let settingsOpen = $state(false);
   let tip = $state<{ text: string; x: number; y: number } | null>(null);
   let now = $state(Date.now());
   let indexing = $state<{ label: string; detail: string }[] | null>(null);
   let spin = $state(0);
-  let showNav = $state(localStorage.getItem('rume-nav') !== '0');
-  let showAside = $state(localStorage.getItem('rume-aside') !== '0');
+  let showNav = $state(storedFlag(shownKey('nav')));
+  let showAside = $state(storedFlag(shownKey('aside')));
   // Small or tiled windows: panels fold away below these widths; the header buttons still peek one open.
   const NAV_MIN = 760, ASIDE_MIN = 1100;
   let vw = $state(window.innerWidth);
@@ -127,47 +136,30 @@
     return () => window.removeEventListener('resize', onResize);
   });
   const W = { nav: 256, aside: 320 };
-  let widths = $state({ nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside });
+  const storedWidths = () => ({ nav: storedNumber(widthKey('nav')) || W.nav, aside: storedNumber(widthKey('aside')) || W.aside });
+  let widths = $state(storedWidths());
 
   function resize(e: PointerEvent, which: 'nav' | 'aside') {
     const start = e.clientX, from = widths[which], dir = which === 'nav' ? 1 : -1;
-    const move = (m: PointerEvent) => { widths[which] = Math.min(640, Math.max(180, from + dir * (m.clientX - start))); };
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      document.body.classList.remove('resizing');
-      localStorage.setItem(`rume-${which}-w`, String(widths[which]));
-    };
-    document.body.classList.add('resizing');
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    dragToResize(false, (m) => { widths[which] = clampSize(from + dir * (m.clientX - start), 180, 640); }, () => localStorage.setItem(widthKey(which), String(widths[which])));
   }
 
-  let assetsH = $state(+localStorage.getItem('rume-assets-h')! || 0);
+  let assetsH = $state(storedNumber(ASSETS_HEIGHT));
   function readLayout() {
-    showNav = localStorage.getItem('rume-nav') !== '0';
-    showAside = localStorage.getItem('rume-aside') !== '0';
-    widths = { nav: +localStorage.getItem('rume-nav-w')! || W.nav, aside: +localStorage.getItem('rume-aside-w')! || W.aside };
-    assetsH = +localStorage.getItem('rume-assets-h')! || 0;
+    showNav = storedFlag(shownKey('nav'));
+    showAside = storedFlag(shownKey('aside'));
+    widths = storedWidths();
+    assetsH = storedNumber(ASSETS_HEIGHT);
   }
   function resizeAssets(e: PointerEvent) {
     const box = (e.currentTarget as HTMLElement).nextElementSibling as HTMLElement;
     const start = e.clientY, from = box.offsetHeight, max = box.parentElement!.clientHeight - 120;
-    const move = (m: PointerEvent) => { assetsH = Math.min(max, Math.max(100, from - (m.clientY - start))); };
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      document.body.classList.remove('resizing', 'rows');
-      localStorage.setItem('rume-assets-h', String(assetsH));
-    };
-    document.body.classList.add('resizing', 'rows');
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    dragToResize(true, (m) => { assetsH = clampSize(from - (m.clientY - start), 100, max); }, () => localStorage.setItem(ASSETS_HEIGHT, String(assetsH)));
   }
 
   function resetWidth(which: 'nav' | 'aside') {
     widths[which] = W[which];
-    localStorage.removeItem(`rume-${which}-w`);
+    localStorage.removeItem(widthKey(which));
   }
   let composer = $state<HTMLDivElement>();
   let themeStyle: HTMLStyleElement;
@@ -272,9 +264,9 @@
   }
 
   function sideTab(folder: string, key: string, title: string) {
-    const id = `${folder}${SEP}${key}`;
+    const id = newTabId(folder, key);
     if (!tabs[folder]?.includes(id)) tabs[folder] = [...(tabs[folder] ?? []), id];
-    titles[id] = title.length > 24 ? `${title.slice(0, 23)}…` : title;
+    titles[id] = shortTitle(title);
     return id;
   }
 
@@ -284,8 +276,6 @@
     logs[id] = { path, title: cmd };
     active[folder] = id;
   }
-  type Finished = { id: string; title: string; cmd: string; folder: string; log: string; ok: boolean };
-  type Notice = { kind: 'done'; run: Finished } | { kind: 'ready'; later: Later } | { kind: 'open'; request: string; path: string };
   let notice = $state<Notice | null>(null);
   let waiting: Notice | null = null;
   let noticeTimer: ReturnType<typeof setTimeout>;
@@ -312,9 +302,7 @@
     let ok = await isPermissionGranted();
     if (!ok) ok = (await requestPermission()) === 'granted';
     if (!ok) return;
-    if (n.kind === 'open') sendNotification({ title: n.request, body: `ready to open ${nameOf(n.path)}, click to open it` });
-    else if (n.kind === 'ready') sendNotification({ title: n.later.request, body: 'ready to do, click to see it and say go' });
-    else sendNotification({ title: n.run.title, body: n.run.ok ? 'done, click to see the result' : 'it failed, click to see why' });
+    sendNotification(notificationFor(n));
   }
   const readyLater = (later: Later) => tell({ kind: 'ready', later });
 
@@ -328,7 +316,7 @@
 
   function findNext(back = false) {
     if (!findQ) return void (finding = true);
-    if (readers[sid]) window.dispatchEvent(new CustomEvent('rume-find', { detail: { q: findQ, back } }));
+    if (readers[sid]) findInFile(findQ, back);
     else terms[sid]?.find(findQ, back);
   }
 
@@ -346,20 +334,20 @@
     ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),
   ]);
 
-  const src = (p: string | null | undefined) => (p ? convertFileSrc(p) : '');
+  const src = (p: string | null | undefined) => assetSrc(p);
   const nameOf = base;
   const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
   function toggle(which: 'nav' | 'aside', peekable = true) {
     if (peekable && folds(which === 'nav' ? NAV_MIN : ASIDE_MIN)) {
       peek = peek === which ? null : which;
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+      announceResize();
       return;
     }
     if (which === 'nav') showNav = !showNav;
     else showAside = !showAside;
-    localStorage.setItem('rume-nav', showNav ? '1' : '0');
-    localStorage.setItem('rume-aside', showAside ? '1' : '0');
-    setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+    storeFlag(shownKey('nav'), showNav);
+    storeFlag(shownKey('aside'), showAside);
+    announceResize();
   }
   async function suggestNow(id = sid) {
     if (!id || !terms[id]?.atPrompt()) return;
@@ -374,13 +362,13 @@
     const f = folders.find((x) => x.path === path);
     if (!f) return;
     if (!tabs[path]?.length) {
-      const id = Object.values(tabs).flat().includes(path) ? path + SEP + Date.now() : path;
+      const id = Object.values(tabs).flat().includes(path) ? newTabId(path) : path;
       tabs[path] = [id];
       active[path] = id;
     }
     current = path;
     pickAt = 0;
-    requestAnimationFrame(() => document.querySelector('.folder.sel')?.scrollIntoView({ block: 'nearest' }));
+    scrollIntoViewSoon('.folder.sel');
     if (f.state === 'waiting') f.state = 'idle';
     if (!f.root) invoke('statements', { folders: [path], harness: agent ?? '' }).catch(() => {});
     placePicks();
@@ -394,7 +382,6 @@
   });
 
   let restored = $state(false);
-  const KEEP = 'rume-tabs';
   type Kept = { current: string; tabs: Record<string, string[]>; active: Record<string, string>; titles: Record<string, string>; last: Record<string, string>; chats?: Record<string, string>; combined?: string[] };
   let chats = $state<Record<string, string>>({});
   $effect(() => {
@@ -409,12 +396,12 @@
       chats: { ...chats },
       combined: combinedOrder.filter(live),
     };
-    localStorage.setItem(KEEP, JSON.stringify(kept));
+    localStorage.setItem(KEPT_TABS, JSON.stringify(kept));
   });
 
   async function restoreTabs() {
     let k: Kept | null = null;
-    try { k = JSON.parse(localStorage.getItem(KEEP) ?? 'null'); } catch { return false; }
+    try { k = JSON.parse(localStorage.getItem(KEPT_TABS) ?? 'null'); } catch { return false; }
     if (!k?.tabs) return false;
     await Promise.all(Object.entries(k.chats ?? {}).map(async ([id, session]) => {
       const [cmd, live] = await invoke<[string, number | null]>('resume_for', { session }).catch(() => ['', null]);
@@ -462,12 +449,12 @@
     active[folderOf(id)] = id;
     if (sess[id]?.state === 'waiting') sess[id].state = 'idle';
     select(folderOf(id));
-    requestAnimationFrame(() => document.querySelector('.tabcell.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    scrollIntoViewSoon('.tabcell.on', { block: 'nearest', inline: 'nearest' });
   }
 
   function newTab() {
     if (!current) return;
-    const id = current + SEP + Date.now();
+    const id = newTabId(current);
     if (settings.combined_tabs) combinedOrder = insertAfter(barTabs, sid, id);
     tabs[current] = [...(tabs[current] ?? []), id];
     active[current] = id;
@@ -519,9 +506,9 @@
     ctx = { x: e.clientX, y: e.clientY, items };
     requestAnimationFrame(() => {
       if (!ctx || !ctxEl) return;
-      const r = ctxEl.getBoundingClientRect();
-      ctx.x = Math.max(4, Math.min(ctx.x, innerWidth - r.width - 4));
-      ctx.y = Math.max(4, Math.min(ctx.y, innerHeight - r.height - 4));
+      const { x, y } = menuAt(ctx.x, ctx.y, ctxEl.getBoundingClientRect(), { width: innerWidth, height: innerHeight });
+      ctx.x = x;
+      ctx.y = y;
       ctxEl.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     });
   }
@@ -906,16 +893,11 @@
     root.setProperty('--panel-zoom', String(ui * ease));
     if (settings.font) root.setProperty('--term-font', `"${settings.font}", var(--mono)`);
     else root.removeProperty('--term-font');
-    window.dispatchEvent(new Event('rume-theme'));
+    announceTheme();
   }
   function setSettings(s: Settings) {
     const before = settings.panel_size;
-    settings = {
-      ...s,
-      see_through: Math.min(60, Math.max(0, Math.round(+s.see_through || 0))),
-      font_size: s.font_size ? textSize(+s.font_size) : 0,
-      panel_size: s.panel_size && +s.panel_size !== 100 ? Math.min(200, Math.max(50, Math.round(+s.panel_size))) : 0,
-    };
+    settings = normalizedSettings(s);
     if (settings.panel_size !== before) {
       const z = (settings.panel_size || 100) / 100;
       getCurrentWindow().setMinSize(new LogicalSize(Math.min(900 * z, window.screen.availWidth), Math.min(560 * z, window.screen.availHeight))).catch(() => {});
@@ -935,25 +917,8 @@
     if (!bg && typeof theme === 'string' && themes.list.includes(theme)) await applyTheme(theme);
     if (typeof nav === 'boolean' && nav !== showNav) toggle('nav', false);
     if (typeof aside === 'boolean' && aside !== showAside) toggle('aside', false);
-    const known = Object.fromEntries(Object.entries(rest).filter(([k]) => k in settings));
-    setSettings({ ...settings, ...known } as Settings);
-    const onOff = (v: unknown, what: string) => `${what} ${v ? 'on' : 'off'}`;
-    const said: Record<string, (v: unknown) => string> = {
-      theme: (v) => `theme is ${v}`,
-      font_size: (v) => (v ? `text is ${v}px` : 'text size is back to the theme default'),
-      see_through: (v) => (v ? `${v}% see-through` : 'solid again'),
-      panel_size: (v) => (v ? `interface at ${v}%` : 'interface back to normal size'),
-      folders: (v) => `sidebar ${v ? 'shown' : 'hidden'}`,
-      log: (v) => `log ${v ? 'shown' : 'hidden'}`,
-      suggest_on_open: (v) => onOff(v, 'suggestions'),
-      prompt_row: (v) => onOff(v, 'project row'),
-      combined_tabs: (v) => (v ? 'every session in one tab bar' : 'each project has its own tabs'),
-      ai: (v) => onOff(v, 'AI'),
-      bg: (v) => (v ? `background is ${v}` : "theme's own background"),
-      font: (v) => (v ? `font is ${v}` : "theme's own font"),
-    };
-    const changed = Object.entries(patch).map(([k, v]) => said[k]?.(v) ?? k.replaceAll('_', ' '));
-    return changed.length ? changed.join(', ') : 'nothing to change';
+    setSettings({ ...settings, ...knownSettings(rest, settings) } as Settings);
+    return changeSummary(patch);
   }
   let screen = '';
   function setSizes(next: Sizes) {
@@ -977,7 +942,7 @@
     themeStyle.textContent = await invoke<string>('theme_css', { name });
     themes.current = name;
     invoke('set_theme', { name });
-    window.dispatchEvent(new Event('rume-theme'));
+    announceTheme();
     if (name !== 'tint' && settings.bg) setSettings({ ...settings, bg: '' });
   }
   async function setBg(bg: string) {
@@ -1024,16 +989,13 @@
     const { from, to } = link;
     link = null;
     select(to);
-    const data = pick.key === 'path'
-      ? `${singleQuoted(from)} `
-      : `read the "${pick.name.replaceAll('"', "'")}" session from ${nameOf(from)}: ${pick.file} `;
-    setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data }), 200);
+    setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: handoffText(pick, from) }), 200);
   }
 
   let thinking = $state<Thinking[]>([]);
   async function runCommand(request: string): Promise<Did> {
     const folder = current;
-    const key = `${folder} :: ${request.toLowerCase().replace(/[^\p{L}\p{N}#@./:~-]+/gu, ' ').trim()}`;
+    const key = requestKey(folder, request);
     const same = thinking.find((t) => t.key === key);
     if (same) return { say: `already working on "${same.request}" here, not started twice` };
     thinking.push({ key, request, folder, at: Date.now() });
@@ -1097,7 +1059,7 @@
 
   async function resumeIn(folder: string, cmd: string) {
     await openFolder(folder);
-    const to = folder + SEP + Date.now();
+    const to = newTabId(folder);
     startWith[to] = `${cmd}\r`;
     tabs[folder] = [...(tabs[folder] ?? []), to];
     active[folder] = to;
@@ -1113,9 +1075,8 @@
   async function byAgent(request: string) {
     const seen = onScreen();
     const [cmd, risky] = await invoke<[string, boolean]>('command_for', { request, folder: current, projects: projects.map((p) => p.folder), seen, harness });
-    const find = cmd.match(/^FIND\s+(.+)$/)?.[1].trim();
+    const { find, open } = agentCommand(cmd);
     if (find) return { find };
-    const open = cmd.match(/^OPEN\s+(\/.+)$/)?.[1].trim();
     if (open && !(searching && (await getCurrentWindow().isFocused()))) {
       tell({ kind: 'open', request, path: open });
       return { done: `ready to open ${nameOf(open)}, Rume asks first` };
@@ -1207,7 +1168,7 @@
 
   function menuAction(id: string) {
     const t = id.match(/^tab_(\d)$/);
-    if (t && (settingsOpen || searching)) window.dispatchEvent(new CustomEvent('rume-digit', { detail: +t[1] }));
+    if (t && (settingsOpen || searching)) pickDigit(+t[1]);
     else if (t) { const tab = barTabs[+t[1] - 1]; if (tab) show(tab); }
     else MENU[id]?.();
   }
@@ -1225,11 +1186,9 @@
 
   function besideCursor(node: HTMLElement, at: { x: number; y: number }) {
     const place = ({ x, y }: { x: number; y: number }) => {
-      const [w, h] = [node.offsetWidth, node.offsetHeight];
-      const left = x - w - 10 >= 4 ? x - w - 10 : Math.min(x + 26, innerWidth - w - 4);
-      const top = y + 14 + h <= innerHeight - 4 ? y + 14 : y - h - 10;
+      const { left, top } = tooltipAt(x, y, { width: node.offsetWidth, height: node.offsetHeight }, { width: innerWidth, height: innerHeight });
       node.style.left = `${left}px`;
-      node.style.top = `${Math.max(4, top)}px`;
+      node.style.top = `${top}px`;
     };
     place(at);
     return { update: place };
@@ -1251,7 +1210,7 @@
   onMount(() => {
     themeStyle = document.createElement('style');
     document.head.appendChild(themeStyle);
-    localStorage.removeItem('rume-font');
+    localStorage.removeItem(OLD_FONT);
     let tipTimer: ReturnType<typeof setTimeout>;
     let mouse = { x: 0, y: 0 };
     const track = (e: MouseEvent) => {
@@ -1656,7 +1615,7 @@
       </section>
 
       <div class="rowgrip" role="separator" aria-orientation="horizontal" aria-label="Resize assets" title="drag to resize, double click to reset"
-        onpointerdown={resizeAssets} ondblclick={() => { assetsH = 0; localStorage.removeItem('rume-assets-h'); }}></div>
+        onpointerdown={resizeAssets} ondblclick={() => { assetsH = 0; localStorage.removeItem(ASSETS_HEIGHT); }}></div>
       <section class="assets" style:flex={assetsH ? `0 0 ${assetsH}px` : null}>
         <div class="head">
           <h2>assets</h2>

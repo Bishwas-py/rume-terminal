@@ -1,6 +1,6 @@
 <script lang="ts">
   import { shape, marks } from '$lib/shape';
-  import { openUrl } from '@tauri-apps/plugin-opener';
+  import { openLink } from '$lib/links';
   import { copier } from '$lib/copy.svelte';
 
   let { cmd, status, text, onfile }: { cmd: string; status: 'done' | 'failed' | 'running' | 'already'; text: string; onfile: (path: string) => void } = $props();
@@ -10,7 +10,7 @@
 
 {#snippet rich(line: string)}
   {@const m = marks(line)}
-  <span class="line" class:current={m.current}>{#if m.current}<span class="mark">›</span>{/if}{#each m.segs as seg, i (i)}{#if seg.tag === 'path' || seg.tag === 'url'}<button class="t {seg.tag}" onclick={() => (seg.tag === 'path' ? onfile(seg.text) : openUrl(seg.text).catch(() => {}))}>{seg.text}</button>{:else if seg.tag}<span class="t {seg.tag}">{seg.text}</span>{:else}{seg.text}{/if}{/each}</span>
+  <span class="line" class:current={m.current}>{#if m.current}<span class="mark">›</span>{/if}{#each m.segs as seg, i (i)}{#if seg.tag === 'path' || seg.tag === 'url'}<button class="t {seg.tag}" onclick={() => (seg.tag === 'path' ? onfile(seg.text) : openLink(seg.text))}>{seg.text}</button>{:else if seg.tag}<span class="t {seg.tag}">{seg.text}</span>{:else}{seg.text}{/if}{/each}</span>
 {/snippet}
 
 <div class="out">

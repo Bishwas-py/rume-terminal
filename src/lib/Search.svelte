@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+  import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { digits } from '$lib/digits';
   import Output from '$lib/Output.svelte';
@@ -10,14 +10,11 @@
   import { fileIcon } from '$lib/fileicons';
   import { digitKey, keyOf, mod, os } from '$lib/os.svelte';
   import { clampIndex, wrapIndex } from '$lib/list-index';
-  import { base, isAbs, joinRelative } from '$lib/paths';
+  import { base } from '$lib/paths';
   import { duration } from '$lib/format';
+  import { assetSrc } from '$lib/assets';
+  import { ACTS, doItem, fileItem as fileAt, footerHints, GROUP, matchingScopes, placeholderFor, scopeFromPrefix, scopeHint, TWICE, typedScope, type Did, type Item, type Later, type Run, type Thinking } from '$lib/search-scopes';
 
-  export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
-  export type Thinking = { key: string; request: string; folder: string; at: number };
-  export type Did = { done?: string; find?: string; cmd?: string; risky?: boolean; say?: string; unsure?: { id: string; say: string }[] };
-  type Run = { id: string; key: string; title: string; cmd: string; folder: string; at: number; log: string; doing: string };
-  export type Later = { request: string; cmd: string; folder: string; risky: boolean };
   let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onresume, onclose }: {
     extra: Item[];
     tab: string;
@@ -41,18 +38,14 @@
     onclose: () => void;
   } = $props();
 
-  const KINDS = ['project', 'command', 'file', 'settings', 'qq'];
-  const ACTS = ['command', 'settings', 'qq'];
-  const HINT: Record<string, string> = { project: `every project on this ${os.machine}, ⏎ adds it`, command: 'push this, kill port 3000, or type c twice', settings: 'change settings, or type s twice', qq: 'quick question, or type q twice' };
   const off = (k: string) => (k === 'qq' && noAi ? 'needs the AI, turn it on in #settings' : '');
-  const TWICE: Record<string, string> = { q: 'qq', s: 'settings', c: 'command' };
   let tapped = { key: '', at: 0 };
   let unsure = $state<{ id: string; say: string }[]>([]);
   let q = $state(untrack(() => seed));
   let scope = $state<string | null>(untrack(() => (start && !off(start) ? start : null)));
   let results = $state<Item[]>([]);
-  const typingScope = $derived(q.match(/^#(\w*)$/)?.[1]);
-  const scopes = $derived(typingScope === undefined ? [] : KINDS.filter((k) => (k + 's').startsWith(typingScope.toLowerCase())));
+  const typingScope = $derived(typedScope(q));
+  const scopes = $derived(matchingScopes(typingScope));
   let active = $state(0);
   let answer = $state('');
   let ran = $state<{ cmd: string; status: 'done' | 'failed' | 'running' | 'already'; text: string } | null>(null);
@@ -95,14 +88,14 @@
 
   const icon = (folder: string) => {
     const i = icons[folder];
-    return i ? convertFileSrc(i) : null;
+    return assetSrc(i) || null;
   };
   const name = base;
-  const GROUP: Record<string, string> = { session: 'pick up where you left off', usual: 'usually around now', task: 'run here', log: 'latest notes' };
   const empty = $derived(!q.trim() && !scope);
   let resume = $state<{ it: Item; cmd: string; live: number | null } | null>(null);
   const shown = $derived(!!resume || (scope === 'command' && !!(ran || answer || planned)));
   const acting = $derived(!!scope && ACTS.includes(scope));
+  const foot = $derived(footerHints(scope, acting, noAi, harness));
 
   async function home() {
     const found = await invoke<Item[]>('palette_home', { current }).catch(() => [] as Item[]);
@@ -134,9 +127,8 @@
     resume = null;
     unsure = [];
     active = 0;
-    const m = q.match(/^#(\w+)\s+(.*)$/);
-    const k = m?.[1].toLowerCase().replace(/s$/, '');
-    if (m && k && KINDS.includes(k) && !off(k)) { scope = k; q = m[2]; }
+    const prefixed = scopeFromPrefix(q);
+    if (prefixed && !off(prefixed.scope)) { scope = prefixed.scope; q = prefixed.rest; }
     clearTimeout(timer);
     if (scope === 'qq' && q.trim()) {
       const asked = q.trim();
@@ -176,9 +168,9 @@
   });
 
   const suggest = (doable: string | null, text: string, tail: string): Item[] =>
-    doable && !off(doable) ? [{ kind: 'do', title: `#${doable} ${text}`, sub: `${doable === 'settings' ? 'this changes how Rume looks or works' : 'this asks for something to be done'}. ${tail}`, folder: '' }] : [];
+    doable && !off(doable) ? [doItem(doable, text, tail)] : [];
 
-  const fileItem = (p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : joinRelative(current, p) });
+  const fileItem = (p: string) => fileAt(p, current);
 
   async function pick(r: Item) {
     if (r.kind === 'session' && r.path) {
@@ -339,7 +331,7 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
     {#if scope}<button class="chip" onclick={() => setScope(null)} title="⌫">#{scope} ×</button>{/if}
     <input use:digits={pickNth} bind:value={q} oninput={typed} onkeydown={key} aria-label="Search" autocomplete="off" autocapitalize="off" spellcheck="false"
-      placeholder={scope === 'qq' ? 'quick question, about what you are doing or anything else' : scope === 'settings' ? 'change settings in plain words' : scope === 'command' ? 'say what to do, like: clone github.com/you/repo' : scope ? `search ${scope}s` : !noAi ? 'Search projects, files, notes and prompts. A question goes to qq, # narrows it' : 'Search projects, files, notes and prompts. # narrows it'} />
+      placeholder={placeholderFor(scope, noAi)} />
     <span class="dim small">esc</span>
   </div>
 
@@ -370,7 +362,7 @@
   <div class="list">
     {#each scopes as k, i (k)}
       <button class="row" class:active={i === active} class:off={!!off(k)} disabled={!!off(k)} onmouseenter={() => (active = i)} onclick={() => setScope(k)}>
-        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || (HINT[k] ?? `only ${k}s`)}</span><span class="dim small key">{digitKey(i)}</span>
+        <span class="blank hash">#</span><span class="grow">{k}</span><span class="dim small">{off(k) || scopeHint(k, os.machine)}</span><span class="dim small key">{digitKey(i)}</span>
       </button>
     {/each}
     {#each shown ? [] : results as r, i (r.kind + r.title + r.folder + i)}
@@ -447,7 +439,7 @@
     {/if}
   </div>
   {#if look}<pre class="peek">{look}</pre>{/if}
-  <div class="foot dim small"><span>{acting ? `⌫ to leave ${scope}` : scope ? `only ${scope}s, ⌫ to widen` : noAi ? '#project #command #file #settings' : '#project #command #file #settings, qq asks'}</span><span>{scope === 'project' ? 'Enter adds it to the sidebar' : scope === 'command' ? 'Enter does it' : scope === 'settings' ? 'Enter applies it' : scope === 'qq' ? `Enter asks ${harness}` : !noAi ? 'Enter opens, a question goes to qq' : 'Enter opens'}</span></div>
+  <div class="foot dim small"><span>{foot[0]}</span><span>{foot[1]}</span></div>
 </div>
 
 <style>
