@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { dropOverwrittenLines, stripEscapes } from '$lib/ansi';
 
   let { path, title, visible }: { path: string; title: string; visible: boolean } = $props();
   let text = $state('');
   let box: HTMLPreElement;
-
-  const clean = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '').replace(/^.*\r(?!\n)/gm, '');
 
   onMount(() => {
     let at = 0;
@@ -15,7 +14,7 @@
       const [chunk, next] = await invoke<[string, number]>('read_log', { path, from: at }).catch(() => ['', at] as [string, number]);
       if (!chunk) return;
       const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
-      text = (at ? text : '') + clean(chunk);
+      text = (at ? text : '') + dropOverwrittenLines(stripEscapes(chunk));
       if (text.length > 400_000) text = text.slice(-300_000);
       at = next;
       if (stick) requestAnimationFrame(() => (box.scrollTop = box.scrollHeight));

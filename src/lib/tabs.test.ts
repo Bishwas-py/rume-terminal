@@ -1,13 +1,6 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf, tabState, working } from './tabs';
-
-test('an agent counts as working only while it prints or waits on you, any other program always does', () => {
-  expect(working({ agent: true, quiet: 60_000, waiting: false })).toBe(false);
-  expect(working({ agent: true, quiet: 500, waiting: false })).toBe(true);
-  expect(working({ agent: true, quiet: 60_000, waiting: true })).toBe(true);
-  expect(working({ agent: false, quiet: 60_000, waiting: false })).toBe(true);
-});
+import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf } from './tabs';
 
 test('a new tab lands right after the one you are on, or at the end if that one is unknown', () => {
   expect(insertAfter(['a', 'b', 'c'], 'a', 'n')).toEqual(['a', 'n', 'b', 'c']);
@@ -51,12 +44,4 @@ test('the suggestion panel shows only on an empty prompt, below the cursor unles
   expect(picksTop({ ...at, atPrompt: true, count: 0 })).toBeNull();
   expect(picksTop({ ...at, atPrompt: true })).toBe(120);
   expect(picksTop({ ...at, atPrompt: true, top: 550 })).toBe(450);
-});
-
-test('a tab tells whether something runs in it, and an open agent with nothing to do reads as idle', () => {
-  expect(tabState({ busy: false, agent: false, quiet: 0, waiting: false })).toBeNull();
-  expect(tabState({ busy: true, agent: false, quiet: 60000, waiting: false })).toBe('running');
-  expect(tabState({ busy: true, agent: true, quiet: 500, waiting: false })).toBe('running');
-  expect(tabState({ busy: true, agent: true, quiet: 60000, waiting: false })).toBe('idle');
-  expect(tabState({ busy: true, agent: true, quiet: 60000, waiting: true })).toBe('waiting');
 });

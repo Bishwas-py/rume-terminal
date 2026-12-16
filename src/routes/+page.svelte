@@ -23,7 +23,9 @@
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf, tabState, working } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf } from '$lib/tabs';
+  import { busyNote, closeWarnText, quitWarnText, tabState, working, type Busy } from '$lib/busy';
+  import { asksForInput } from '$lib/ansi';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -373,8 +375,6 @@
     return d <= 0 ? 'today' : d === 1 ? 'yesterday' : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toLowerCase();
   }
   const stateText = (f: { state?: string; at: number }) => (f.state === 'waiting' ? 'waiting on you' : f.state === 'running' ? 'running' : f.at ? ago(f.at) : '');
-  const WAITING = /\(y\/n\)|\[y\/N\]|Do you want to|Allow .{1,80}\?|❯ 1\. Yes/i;
-  const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '');
   const focusNow = () => setTimeout(() => terms[sid]?.focus(), 30);
 
   function select(path: string) {
@@ -573,12 +573,10 @@
   let closeTimer: ReturnType<typeof setTimeout>;
   async function busyIn(id: string) {
     if (logs[id] || readers[id]) return null;
-    const b = await invoke<{ what: string; agent: boolean; title: string | null; secs: number; asked: string | null } | null>('tab_busy', { id }).catch(() => null);
+    const b = await invoke<Busy | null>('tab_busy', { id }).catch(() => null);
     const screen = terms[id]?.text(12) ?? '';
-    if (!b || !working({ agent: b.agent, quiet: Date.now() - (sess[id]?.out ?? 0), waiting: WAITING.test(plain(screen)) })) return null;
-    const n = barTabs.indexOf(id);
-    const last = b.asked ?? screen.split('\n').filter((l) => l.trim()).pop()?.trim() ?? '';
-    return { name: b.title ? `${b.what} "${b.title}"` : b.what, tab: n < 0 ? '' : ` in tab ${n + 1}`, secs: b.secs, last: b.asked ? `last asked: ${last}` : last };
+    if (!b || !working({ agent: b.agent, quiet: Date.now() - (sess[id]?.out ?? 0), waiting: asksForInput(screen) })) return null;
+    return busyNote(b, screen, barTabs.indexOf(id));
   }
 
   async function closeTab(id = sid) {
@@ -586,7 +584,7 @@
     if (closeWarn?.id !== id) {
       const b = await busyIn(id);
       if (b) {
-        closeWarn = { id, text: `${b.name} is running${b.tab}, started ${agoAt(Date.now() - b.secs * 1000, Date.now())}`, last: b.last };
+        closeWarn = { id, text: closeWarnText(b, Date.now()), last: b.last };
         clearTimeout(closeTimer);
         closeTimer = setTimeout(() => (closeWarn = null), 8000);
         return;
@@ -1198,7 +1196,7 @@
       ...thinking.map((t) => `"${t.request}" in ${nameOf(t.folder)}`),
     ];
     if (!busy.length) return bye();
-    quitWarn = busy.length > 1 ? `${busy[0]} and ${busy.length - 1} more are still running` : `${busy[0]} is still running`;
+    quitWarn = quitWarnText(busy);
     clearTimeout(quitTimer);
     quitTimer = setTimeout(() => (quitWarn = null), 3000);
   }
@@ -1373,7 +1371,7 @@
         f.out = Date.now();
         const cmds = commands[f.path];
         const s = sess[id];
-        if (WAITING.test(plain(data))) {
+        if (asksForInput(data)) {
           f.state = f.path === current ? 'idle' : 'waiting';
           if (s) s.state = id === sid ? 'idle' : 'waiting';
         } else {
