@@ -128,6 +128,26 @@ mod tests {
     }
 
     #[test]
+    fn settings_missing_from_an_older_file_take_their_defaults() {
+        let s = parse_saved_on(false, r#"{"theme":"night","settings":{"font_size":14,"ai":false}}"#);
+        assert_eq!(s.theme, "night");
+        assert_eq!((s.settings.font_size, s.settings.ai), (14, false));
+        assert_eq!((s.settings.see_through, s.settings.suggest_on_open, s.settings.prompt_row, s.settings.combined_tabs), (5, true, true, false));
+        let empty = parse_saved_on(false, "not json");
+        assert_eq!((empty.settings.see_through, empty.folders.len()), (5, 0));
+    }
+
+    #[test]
+    fn app_data_comes_back_the_same_after_writing_it_pretty() {
+        let mut s = parse_saved_on(false, r#"{"folders":["/p/a"],"theme":"paper","ids":{"/p/a":"package.json:a"},"lost":["/p/old"]}"#);
+        s.settings.bg = "#102030".into();
+        let text = serde_json::to_string_pretty(&s).unwrap();
+        assert!(text.contains("\n  \"folders\""), "saved.json stays pretty");
+        let back = parse_saved_on(false, &text);
+        assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&s).unwrap());
+    }
+
+    #[test]
     fn notes_keep_every_image_through_save_and_load() {
         let sent = serde_json::json!({ "text": "[image 1] hey [image 2]", "folder": "/p/a", "at": 1, "images": ["/i/1.png", "/i/2.png"] });
         let entry: Entry = serde_json::from_value(sent.clone()).unwrap();

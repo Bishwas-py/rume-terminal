@@ -62,9 +62,13 @@ pub(crate) fn resume_for(st: State<App>, session: String) -> Result<(String, Opt
 }
 
 pub(crate) fn pasted_images(folders: &[String]) -> Vec<(String, u64, String)> {
-    let prefixes: Vec<&str> = registry::ALL.iter().filter_map(|h| h.images).collect();
     let mut roots = vec![PathBuf::from("/private/tmp"), std::env::temp_dir()];
     roots.dedup();
+    pasted_images_in(&roots, folders)
+}
+
+fn pasted_images_in(roots: &[PathBuf], folders: &[String]) -> Vec<(String, u64, String)> {
+    let prefixes: Vec<&str> = registry::ALL.iter().filter_map(|h| h.images).collect();
     let dirs = roots.iter().flat_map(|r| dir_entries(r))
         .filter(|e| prefixes.iter().any(|p| e.file_name().to_string_lossy().starts_with(p)))
         .flat_map(|e| dir_entries(&e.path()));
@@ -235,6 +239,21 @@ pub fn usual_folders(prompts: &[Prompt], now: u64, take: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_images_are_found_under_an_agents_temp_folder_and_tied_to_their_project() {
+        let tmp = crate::test_folders::dir_with(&[]);
+        let images = tmp.path().join("claude-501/-p-app/s1/images");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join("a.png"), "x").unwrap();
+        std::fs::create_dir_all(tmp.path().join("other-501/-p-app/s1/images")).unwrap();
+        std::fs::write(tmp.path().join("other-501/-p-app/s1/images/b.png"), "x").unwrap();
+        let found = pasted_images_in(&[tmp.path().to_path_buf()], &["/p/app".to_string()]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].0.ends_with("/a.png") && found[0].1 > 0, "{found:?}");
+        assert_eq!(found[0].2, "/p/app");
+        assert_eq!(pasted_images_in(&[tmp.path().to_path_buf()], &[])[0].2, "", "an unknown project stays unnamed");
+    }
 
     #[test]
     fn prompts_in_a_folder_come_newest_first_clipped_and_stop_at_the_limit() {

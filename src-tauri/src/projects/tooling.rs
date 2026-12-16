@@ -92,6 +92,29 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn the_lockfile_names_the_package_manager() {
+        for (lock, pm) in [("bun.lockb", "bun"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("package-lock.json", "npm")] {
+            assert_eq!(package_manager(dir_with(&[(lock, "")]).path()), pm);
+        }
+        assert_eq!(package_manager(dir_with(&[("bun.lock", ""), ("yarn.lock", "")]).path()), "bun");
+    }
+
+    #[test]
+    fn compose_files_are_found_under_any_of_their_names() {
+        for f in ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"] {
+            assert!(has_compose(dir_with(&[(f, "")]).path()), "{f}");
+        }
+        assert!(!has_compose(dir_with(&[("Dockerfile", "")]).path()));
+    }
+
+    #[test]
+    fn make_targets_skip_variables_patterns_and_special_targets() {
+        let make = ".PHONY: all\nall: build\nbuild:\n\tcc x.c\nCC = gcc\nX ?= a:b\n%.o: %.c\n$(OUT): x\n# note: y\ntest :\n";
+        assert_eq!(make_targets(dir_with(&[("Makefile", make)]).path()), ["all", "build", "test"]);
+        assert!(make_targets(dir_with(&[]).path()).is_empty());
+    }
+
+    #[test]
     fn each_project_names_its_own_tools() {
         let web = dir_with(&[("package.json", r#"{"scripts":{"dev":"vite","build":"vite build","check":"svelte-check"}}"#), ("bun.lock", "")]);
         let t = project_tools(web.path());

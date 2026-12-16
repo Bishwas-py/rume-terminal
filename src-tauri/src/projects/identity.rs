@@ -90,6 +90,16 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn project_text_joins_the_package_description_and_the_first_notes_file() {
+        let d = dir_with(&[("package.json", r#"{"description":"A notes app."}"#), ("AGENTS.md", "Agent notes."), ("README.md", "Readme.")]);
+        assert_eq!(project_text(d.path()), "A notes app.\nAgent notes.");
+        let long = "x".repeat(2000);
+        let r = dir_with(&[("README.md", &long)]);
+        assert_eq!(project_text(r.path()), "x".repeat(1500));
+        assert_eq!(project_text(dir_with(&[]).path()), "");
+    }
+
+    #[test]
     fn a_toml_field_is_read_from_its_own_line_without_quotes() {
         let t = "[package]\nname = \"beta\"\n  version=\"0.1\"\nnames = [\"x\"]\n";
         assert_eq!(toml_field(t, "name").as_deref(), Some("beta"));
