@@ -164,6 +164,13 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_path_is_normalized_without_touching_the_disk() {
+        assert_eq!(normalize(Path::new("/u/a/./b/../c")), PathBuf::from("/u/a/c"));
+        assert_eq!(normalize(Path::new("/u/../../x")), PathBuf::from("/x"));
+        assert_eq!(normalize(Path::new("a/b/..")), PathBuf::from("a"));
+    }
+
+    #[test]
     fn shell_history_reads_zsh_bash_and_fish_formats() {
         let zsh = ": 1700000000:0;git status\n: 1700000060:0;echo one \\\ntwo\nls\n";
         assert_eq!(

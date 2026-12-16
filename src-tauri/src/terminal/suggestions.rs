@@ -128,6 +128,24 @@ pub fn suggest(events: &[Event], folder: &str, prev: Option<&str>, now: u64, lim
 mod tests {
     use super::*;
     use crate::agents::sessions::parse_history;
+
+    #[test]
+    fn an_id_is_a_uuid_even_inside_quotes() {
+        assert!(is_id("3f2a9c1d-0a1b-4c2d-8e9f-001122334455"));
+        assert!(is_id("'3F2A9C1D-0A1B-4C2D-8E9F-001122334455',"));
+        assert!(!is_id("3f2a9c1d-0a1b-4c2d-8e9f"));
+        assert!(!is_id("zzzzzzzz-0a1b-4c2d-8e9f-001122334455"));
+    }
+
+    #[test]
+    fn a_command_is_worth_suggesting_only_when_it_is_safe_and_repeatable() {
+        assert!(worth("npm run dev", "/p"));
+        assert!(worth("cat /p/src/a.ts", "/p"));
+        for c in ["ls", "echo hi", "cat .env", "cat ~/notes", "cat /etc/hosts", "cd app", "rm -rf x", "git reset --hard", "git push -f", "git push --force origin",
+            "claude --resume 3f2a9c1d-0a1b-4c2d-8e9f-001122334455", "TOKEN=abc npm start", &"x".repeat(101)] {
+            assert!(!worth(c, "/p"), "{c}");
+        }
+    }
     use crate::projects::tooling::project_hints;
     use crate::shell_history::{parse_shell_history, replay};
     use std::fs;

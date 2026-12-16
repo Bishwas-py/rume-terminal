@@ -144,6 +144,14 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_program_is_named_by_its_binary_or_the_script_node_runs() {
+        assert_eq!(prog("/usr/local/bin/python3 manage.py"), "python3");
+        assert_eq!(prog("-zsh"), "zsh");
+        assert_eq!(prog("node /opt/lib/node_modules/vite/bin/vite.js --port 1"), "vite.js");
+        assert_eq!(prog("node"), "node");
+        assert_eq!(prog(""), "");
+    }
 
     #[test]
     fn a_running_program_is_named_by_what_it_runs_not_by_its_interpreter_or_path() {

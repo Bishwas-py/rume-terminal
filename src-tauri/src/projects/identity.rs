@@ -90,6 +90,14 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_toml_field_is_read_from_its_own_line_without_quotes() {
+        let t = "[package]\nname = \"beta\"\n  version=\"0.1\"\nnames = [\"x\"]\n";
+        assert_eq!(toml_field(t, "name").as_deref(), Some("beta"));
+        assert_eq!(toml_field(t, "version").as_deref(), Some("0.1"));
+        assert_eq!(toml_field(t, "description"), None);
+    }
+
+    #[test]
     fn describe_prefers_package_description() {
         let d = dir_with(&[("package.json", r#"{"description":"A tiny notes app."}"#), ("README.md", "Something else entirely.")]);
         assert_eq!(describe(d.path()), "a tiny notes app");

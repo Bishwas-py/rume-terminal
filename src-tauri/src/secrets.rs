@@ -31,6 +31,15 @@ pub fn masked(cmd: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn credentials_show_in_url_logins_and_secret_variables() {
+        assert!(has_creds("https://sam:hunter2@git.example.com/x.git"));
+        assert!(has_creds("GITHUB_TOKEN=abc"));
+        assert!(has_creds("DB_PASS=x"));
+        assert!(!has_creds("https://sam@git.example.com/x.git"));
+        assert!(!has_creds("https://example.com/a:b@c"));
+        assert!(!has_creds("PORT=3000"));
+    }
 
     #[test]
     fn a_command_sent_to_the_ai_for_naming_hides_secrets() {

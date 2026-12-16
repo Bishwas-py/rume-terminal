@@ -35,6 +35,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_renamed_key_keeps_its_value_and_a_missing_key_changes_nothing() {
+        let mut m = HashMap::from([("/a".to_string(), 1), ("/b".to_string(), 2)]);
+        rename_key(&mut m, "/a", "/c");
+        assert_eq!(m, HashMap::from([("/c".to_string(), 1), ("/b".to_string(), 2)]));
+        rename_key(&mut m, "/zz", "/b");
+        assert_eq!(m, HashMap::from([("/c".to_string(), 1), ("/b".to_string(), 2)]));
+    }
+
+    #[test]
     fn json_files_read_back_what_was_written_and_default_when_missing_or_broken() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("said.json");

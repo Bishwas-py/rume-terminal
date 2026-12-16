@@ -97,6 +97,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn elapsed_time_reads_seconds_minutes_hours_and_days() {
+        assert_eq!(etime_secs("07"), Some(7));
+        assert_eq!(etime_secs("05:12"), Some(312));
+        assert_eq!(etime_secs("02:03:04"), Some(7384));
+        assert_eq!(etime_secs("1-02:03:04"), Some(86400 + 7384));
+        assert_eq!(etime_secs("x:10"), None);
+        assert_eq!(etime_secs("a-01:00"), None);
+    }
+
+    #[test]
     fn off_main_hands_back_the_closure_result_or_its_panic_as_text() {
         assert_eq!(tauri::async_runtime::block_on(off_main(|| 2 + 2)), Ok(4));
         assert!(tauri::async_runtime::block_on(off_main(|| -> u8 { panic!("boom") })).is_err());

@@ -27,6 +27,19 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn ago_reads_in_the_largest_whole_unit() {
+        let now = 10 * DAY_MS;
+        assert_eq!(ago(now, now), "just now");
+        assert_eq!(ago(now, now + 5_000), "just now", "a time ahead of now");
+        assert_eq!(ago(now, now - 59_999), "just now");
+        assert_eq!(ago(now, now - MINUTE_MS), "1m ago");
+        assert_eq!(ago(now, now - HOUR_MS + 1), "59m ago");
+        assert_eq!(ago(now, now - HOUR_MS), "1h ago");
+        assert_eq!(ago(now, now - DAY_MS), "1d ago");
+        assert_eq!(ago(now, 0), "10d ago");
+    }
+
+    #[test]
     fn epoch_ms_counts_from_1970_and_floors_earlier_times_to_zero() {
         assert_eq!(epoch_ms(UNIX_EPOCH + Duration::from_millis(1_500)), 1_500);
         assert_eq!(epoch_ms(UNIX_EPOCH - Duration::from_secs(1)), 0);
