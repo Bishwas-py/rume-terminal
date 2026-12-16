@@ -51,13 +51,13 @@ pub(crate) async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, 
     Ok(found)
 }
 
-fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
+fn run_harness(h: &str, prompt: &str, args: &[&str], dir: &Path) -> Result<String, String> {
     let dirs = bin_dirs();
     let bin = find_bin(h, &dirs).ok_or_else(|| format!("{h} is not installed"))?;
     let mut child = os::command(bin)
         .args(args)
         .env("PATH", std::env::join_paths(&dirs).unwrap_or_default())
-        .current_dir(home())
+        .current_dir(dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -71,18 +71,18 @@ fn run_harness(h: &str, prompt: &str, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>) -> Result<String, String> {
-    run_harness(h, prompt, &args_for(h)).or_else(|first| {
-        answering().filter(|o| o.bin != h).find_map(|o| run_harness(o.bin, prompt, &args_for(o.bin)).ok()).ok_or(first)
+fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>, dir: &Path) -> Result<String, String> {
+    run_harness(h, prompt, &args_for(h), dir).or_else(|first| {
+        answering().filter(|o| o.bin != h).find_map(|o| run_harness(o.bin, prompt, &args_for(o.bin), dir).ok()).ok_or(first)
     })
 }
 
 pub(crate) fn ask_harness(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, harness_args)
+    ask_with(h, prompt, harness_args, &home())
 }
 
-pub(crate) fn ask_only(h: &str, prompt: &str) -> Result<String, String> {
-    ask_with(h, prompt, answer_args)
+pub(crate) fn ask_only(h: &str, prompt: &str, dir: &Path) -> Result<String, String> {
+    ask_with(h, prompt, answer_args, dir)
 }
 
 pub(crate) fn bullets(items: &[String]) -> String {
@@ -114,8 +114,8 @@ pub(crate) fn qq_prompt(query: &str, folder: &str, here: &str, cmds: &[String], 
          No preamble, no recap, no headings, no lists. Use a technical word only when the answer cannot be said without it, \
          and then say what it means in a few words. If the context below does not cover it, answer from what you know, \
          or look it up if you can. You can only answer: never run, change or create anything.\n\
-         Formatting: wrap file names, paths and short code in `backticks`. Put a command they could run on its own in a \
-         ``` block. Bold the one most important phrase with **double stars**. Nothing else.\n\
+         Formatting: wrap file names and short code inside a sentence in `backticks`. Put a path, command or snippet \
+         they would copy on its own line in a ``` block, never wrapped across lines. Bold the one most important phrase with **double stars**. Nothing else.\n\
          Words like \"this session\", \"current session\", \"active session\", \"this work\", \"this run\" or \"this\" mean \
          the active tab below, not the folder as a whole.\n\n"
     );
@@ -161,7 +161,8 @@ pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: St
             active.asked = agent.live_transcript(&home(), pid).map(|t| transcript::last_asks(&t, 3)).unwrap_or_default();
             active.agent = agent.bin.into();
         }
-        ask_only(&harness, &qq_prompt(&query, &name_of(&folder), &here, &cmds, &prompts, &doing, &active))
+        let dir = nearest_dir(Path::new(&folder));
+        ask_only(&harness, &qq_prompt(&query, &format!("{} ({})", name_of(&folder), dir.display()), &here, &cmds, &prompts, &doing, &active), &dir)
     })
     .await
     .map_err(|e| e.to_string())?

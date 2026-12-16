@@ -1138,7 +1138,7 @@ pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32
     let mut out = Vec::new();
     for (shell, tab) in shells {
         for top in kids.get(shell).into_iter().flatten() {
-            let Some(name) = crate::harness::running(&top.cmd).map(|h| h.bin) else {
+            let Some(name) = crate::harness::of_cmd(&top.cmd).map(|h| h.bin) else {
                 if !SHELLS.contains(&prog(&top.cmd)) {
                     out.push(task(top, None, tab, ""));
                 }

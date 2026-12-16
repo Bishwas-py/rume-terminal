@@ -134,7 +134,7 @@ fn same_dir_on(win: bool, a: &str, b: &str) -> bool {
     crate::os::slash_on(win, a) == crate::os::slash_on(win, b)
 }
 
-pub(crate) fn running(cmd: &str) -> Option<&'static Harness> {
+pub(crate) fn of_cmd(cmd: &str) -> Option<&'static Harness> {
     named(core::prog(cmd)).or_else(|| ALL.iter().find(|h| h.npm.is_some_and(|p| cmd.contains(&format!("/{p}/")))))
 }
 
@@ -142,13 +142,20 @@ pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
     let mut stack = vec![shell];
     while let Some(p) = stack.pop() {
         for c in procs.iter().filter(|c| c.ppid == p) {
-            if let Some(h) = running(&c.cmd) {
+            if let Some(h) = of_cmd(&c.cmd) {
                 return Some((h, c.pid));
             }
             stack.push(c.pid);
         }
     }
     None
+}
+
+pub fn running(procs: &[Proc], shell: u32) -> Option<(Option<&'static Harness>, &Proc)> {
+    if let Some((h, pid)) = under(procs, shell) {
+        return procs.iter().find(|p| p.pid == pid).map(|p| (Some(h), p));
+    }
+    foreground(procs, shell).or_else(|| procs.iter().find(|p| p.ppid == shell && p.secs >= 1)).map(|p| (None, p))
 }
 
 pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
@@ -280,7 +287,8 @@ impl Harness {
     }
 
     pub fn live_name(&self, home: &Path, pid: u32) -> Option<Option<String>> {
-        Some(transcript::live_session_name(&self.live_file(home, pid)?))
+        let live = transcript::live_session_name(&self.live_file(home, pid)?);
+        Some(live.or_else(|| self.live_transcript(home, pid).as_deref().and_then(transcript::session_title)))
     }
 
     fn live_json(&self, home: &Path, pid: u32) -> Option<serde_json::Value> {
@@ -296,11 +304,14 @@ impl Harness {
     }
 
     pub fn live_transcript(&self, home: &Path, pid: u32) -> Option<String> {
+        transcript::tail(&self.live_transcript_file(home, pid)?)
+    }
+
+    pub fn live_transcript_file(&self, home: &Path, pid: u32) -> Option<std::path::PathBuf> {
         let Store::Transcripts(store) = &self.store else { return None };
         let file = format!("{}.jsonl", self.live_session(home, pid)?);
-        let path = std::fs::read_dir(self.root(home).join(store)).ok()?.flatten().map(|d| d.path().join(&file))
-            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max()?.1;
-        transcript::tail(&path)
+        Some(std::fs::read_dir(self.root(home).join(store)).ok()?.flatten().map(|d| d.path().join(&file))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max()?.1)
     }
 
     pub fn live_pid(&self, home: &Path, session: &str) -> Option<u32> {
@@ -414,6 +425,19 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_is_busy_with_its_agent_its_foreground_program_or_a_job_left_in_the_background() {
+        let p = |pid: u32, ppid: u32, front: u32, secs: u64, cmd: &str| Proc { pid, ppid, tpgid: front, secs, cmd: cmd.into() };
+        assert!(running(&[p(60, 1, 60, 9, "-zsh")], 60).is_none());
+        assert!(running(&[p(60, 1, 60, 9, "-zsh"), p(61, 60, 60, 0, "git status")], 60).is_none());
+        let agent = [p(30, 1, 31, 9, "-zsh"), p(31, 30, 31, 400, "node /opt/bin/claude"), p(32, 31, 31, 2, "rg foo")];
+        assert_eq!(running(&agent, 30).map(|(h, p)| (h.map(|h| h.bin), p.pid)), Some((Some("claude"), 31)));
+        let server = [p(40, 1, 41, 9, "-zsh"), p(41, 40, 41, 120, "python3 -m http.server")];
+        assert_eq!(running(&server, 40).map(|(h, p)| (h.is_none(), p.pid)), Some((true, 41)));
+        let job = [p(50, 1, 50, 9, "-zsh"), p(51, 50, 51, 30, "node server.js")];
+        assert_eq!(running(&job, 50).map(|(_, p)| p.pid), Some(51));
+    }
+
+    #[test]
     fn without_terminal_groups_the_newest_program_under_the_shell_is_in_front() {
         let p = |pid: u32, ppid: u32, secs: u64, cmd: &str| Proc { pid, ppid, tpgid: 0, secs, cmd: cmd.into() };
         let procs = [p(40, 1, 99, "bash --rcfile x"), p(41, 40, 50, "npm run dev"), p(42, 40, 3, "bash -c x"), p(43, 41, 2, "node vite")];
@@ -432,6 +456,21 @@ mod tests {
         assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta work".into())));
         assert_eq!(claude.live_session(home.path(), 7), None);
         assert!(ALL.iter().filter(|h| h.live.is_none()).all(|h| h.live_session(home.path(), 42).is_none()));
+    }
+
+    #[test]
+    fn a_made_up_live_name_gives_way_to_the_title_in_its_history() {
+        let home = tempfile::tempdir().unwrap();
+        let claude = named("claude").unwrap();
+        let live = home.path().join(".claude/sessions");
+        let chats = home.path().join(".claude/projects/-p-beta");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(live.join("42.json"), r#"{"pid":42,"sessionId":"abc","name":"beta-9e","nameSource":"derived"}"#).unwrap();
+        std::fs::write(live.join("43.json"), r#"{"pid":43,"sessionId":"new","name":"beta-1a","nameSource":"derived"}"#).unwrap();
+        std::fs::write(chats.join("abc.jsonl"), "{\"type\":\"custom-title\",\"customTitle\":\"beta-flow\"}\n").unwrap();
+        assert_eq!(claude.live_name(home.path(), 42), Some(Some("beta-flow".into())));
+        assert_eq!(claude.live_name(home.path(), 43), Some(None));
     }
 
     #[test]

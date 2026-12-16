@@ -54,7 +54,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
     let by = app.state::<App>().last_cmd.lock().unwrap().get(&folder).cloned().unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let Ok((agent, pid)) = live_agent(shell) else { return Ok(Vec::new()) };
-        let made = agent.live_transcript(&home(), pid).map(|t| transcript::written_paths(&t)).unwrap_or_default();
+        let made = agent.live_transcript_file(&home(), pid).map(|f| transcript::written_paths(&f)).unwrap_or_default();
         let since = agent.live_started(&home(), pid).unwrap_or(0);
         Ok(made.into_iter().filter_map(|p| {
             let full = core::expand(&p, &home());
@@ -149,6 +149,35 @@ pub(crate) async fn tab_names(st: State<'_, App>, ids: Vec<String>, ai: String) 
     tauri::async_runtime::spawn_blocking(move || {
         let procs = procs();
         shells.into_iter().filter_map(|(id, shell, folder)| Some((id, name_tab(&procs, shell, &folder, &ai)?))).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub(crate) struct Busy {
+    what: String,
+    agent: bool,
+    title: Option<String>,
+    secs: u64,
+    asked: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Busy>, String> {
+    let Some(shell) = shell_of(&st, &id) else { return Ok(None) };
+    let folder = st.sessions.lock().unwrap().get(&id).map(|s| s.folder.clone()).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let procs = procs();
+        let (agent, p) = harness::running(&procs, shell)?;
+        Some(match agent {
+            Some(h) => {
+                let named = agent_named(h, p.pid, p.secs, &folder);
+                let asked = h.live_transcript(&home(), p.pid).and_then(|t| transcript::last_asks(&t, 1).pop());
+                Busy { what: h.bin.into(), agent: true, title: (named.name != h.bin).then_some(named.name), secs: p.secs, asked }
+            }
+            None => Busy { what: core::masked(&p.cmd), agent: false, title: None, secs: p.secs, asked: None },
+        })
     })
     .await
     .map_err(|e| e.to_string())

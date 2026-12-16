@@ -22,7 +22,7 @@
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, projectAt, shiftOf } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -301,9 +301,10 @@
   }
   async function tell(n: Notice) {
     if (await getCurrentWindow().isFocused()) {
+      if (n.kind === 'ready') return openNotice(n);
       notice = n;
       clearTimeout(noticeTimer);
-      noticeTimer = setTimeout(() => (notice = null), n.kind === 'ready' ? 30000 : 10000);
+      noticeTimer = setTimeout(() => (notice = null), 10000);
       return;
     }
     waiting = n;
@@ -360,7 +361,7 @@
     setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
   }
   async function suggestNow(id = sid) {
-    if (!id) return;
+    if (!id || !terms[id]?.atPrompt()) return;
     picks[id] = await invoke<Pick[]>('suggest_now', { id });
     pickAt = 0;
     placePicks();
@@ -564,8 +565,30 @@
     menu.popup();
   }
 
-  function closeTab(id = sid) {
+  let closeWarn = $state<{ id: string; text: string; last: string } | null>(null);
+  let closeTimer: ReturnType<typeof setTimeout>;
+  async function busyIn(id: string) {
+    if (logs[id] || readers[id]) return null;
+    const b = await invoke<{ what: string; agent: boolean; title: string | null; secs: number; asked: string | null } | null>('tab_busy', { id }).catch(() => null);
+    const screen = terms[id]?.text(12) ?? '';
+    if (!b || !working({ agent: b.agent, quiet: Date.now() - (sess[id]?.out ?? 0), waiting: WAITING.test(plain(screen)) })) return null;
+    const n = barTabs.indexOf(id);
+    const last = b.asked ?? screen.split('\n').filter((l) => l.trim()).pop()?.trim() ?? '';
+    return { name: b.title ? `${b.what} "${b.title}"` : b.what, tab: n < 0 ? '' : ` in tab ${n + 1}`, secs: b.secs, last: b.asked ? `last asked: ${last}` : last };
+  }
+
+  async function closeTab(id = sid) {
     if (!id) return;
+    if (closeWarn?.id !== id) {
+      const b = await busyIn(id);
+      if (b) {
+        closeWarn = { id, text: `${b.name} is running${b.tab}, started ${agoAt(Date.now() - b.secs * 1000, Date.now())}`, last: b.last };
+        clearTimeout(closeTimer);
+        closeTimer = setTimeout(() => (closeWarn = null), 8000);
+        return;
+      }
+    }
+    closeWarn = null;
     invoke('pty_close', { id });
     drop(id);
   }
@@ -631,10 +654,9 @@
   function placePicks() {
     setTimeout(() => {
       const c = terms[sid]?.cursorRow();
-      if (!c || !curPicks.length) return (pickTop = null);
-      const tall = (curPicks.length + 1) * c.height;
+      if (!c) return (pickTop = null);
       rowH = c.height;
-      pickTop = c.top + c.height + tall > screenH ? c.top - tall : c.top + c.height;
+      pickTop = picksTop({ atPrompt: !!terms[sid]?.atPrompt(), top: c.top, height: c.height, count: curPicks.length, screenH });
     });
   }
 
@@ -1165,7 +1187,7 @@
     if (quitWarn) return bye();
     const runs = await invoke<{ cmd: string; folder: string }[]>('running_commands').catch(() => []);
     const busy = [
-      ...Object.entries(sess).filter(([, s]) => !s.done && s.last).map(([id, s]) => `${s.last.split(/\s+/)[0]} in ${nameOf(folderOf(id))}`),
+      ...(await Promise.all(Object.keys(terms).map(busyIn))).filter((b) => b !== null).map((b) => `${b.name}${b.tab}`),
       ...runs.map((r) => `${r.cmd} in ${nameOf(r.folder)}`),
       ...thinking.map((t) => `"${t.request}" in ${nameOf(t.folder)}`),
     ];
@@ -1330,8 +1352,11 @@
         offs.push(() => window.removeEventListener('contextmenu', noMenu));
       }
       // before any terminal opens, so none of a shell's first output is missed
-      offs.push(await listen<[string, string]>('pty', ({ payload: [id, data] }) => {
+      offs.push(await listen<[string, string, number]>('pty', ({ payload: [id, data, bytes] }) => {
+        const parsed = () => invoke('pty_parsed', { id, bytes }).catch(() => {});
+        if (!terms[id]) parsed();
         terms[id]?.write(data, () => {
+          parsed();
           if (!picks[id]?.length) return;
           if (terms[id]?.atShell() && !terms[id]?.atPrompt()) picks[id] = [];
           else if (id === sid) placePicks();
@@ -1724,7 +1749,7 @@
 {/if}
 
 {#if searching}
-  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
+  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
 {#snippet findbox()}
   <div class="findbar">
@@ -1739,6 +1764,9 @@
 {/snippet}
 {#if quitWarn}
   <div class="quitwarn" role="alert"><span>{quitWarn}.</span> {@render keycaps(keyOf('quit'))} <span class="dim">again quits anyway</span></div>
+{/if}
+{#if closeWarn}
+  <div class="quitwarn" role="alert"><span>{closeWarn.text}.{#if closeWarn.last}<span class="lastline dim">{closeWarn.last}</span>{/if}</span> {@render keycaps('⌘W')} <span class="dim">or × again closes it</span></div>
 {/if}
 {#if tip?.text}
   <div class="tip" role="tooltip" use:besideCursor={{ x: tip.x, y: tip.y }}>
@@ -1766,6 +1794,7 @@
     padding: 10px 14px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: var(--r); background: var(--bg); box-shadow: 0 4px 16px var(--shade);
     white-space: nowrap; animation: rise 0.16s ease-out; }
   .quitwarn span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .quitwarn .lastline { display: block; max-width: 70ch; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
   .keys { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .keys kbd { min-width: 18px; height: 18px; padding: 0 4px; display: inline-grid; place-items: center; border: 1px solid var(--line);
     border-bottom-width: 2px; border-radius: var(--r); background: var(--soft); color: var(--text); font: 11px/1 var(--ui-font); }
@@ -1838,8 +1867,9 @@
   .running { color: var(--ok); }
   .hint { margin: 8px 8px 0; line-height: 1.45; }
   main { flex: 1; min-width: min(calc(480px * var(--panel-zoom, 1)), 100%); display: flex; flex-direction: column; background: var(--term-g); }
-  .tabs { display: flex; height: 26px; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .tabcell { display: flex; align-items: center; flex: 0 1 auto; min-width: 9ch; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
+  .tabs > * { zoom: var(--panel-zoom, 1); }
+  .tabs { display: flex; height: calc(32px * var(--panel-zoom, 1)); font-weight: 600; flex-shrink: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabcell { display: flex; align-items: center; flex-shrink: 0; white-space: nowrap; border-right: 1px solid var(--line); color: var(--dim); }
   .tabcell.on { background: var(--soft); color: var(--text); box-shadow: inset 0 -1px 0 var(--term-bg), inset 0 2px 0 var(--accent); }
   .tabcell button:first-child { padding: 0 6px 0 12px; height: 100%; }
   .tabname { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

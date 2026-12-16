@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^  "version": "\(.*\)",/\1/p' src-tauri/tauri.conf.json)
 TAG="v$VERSION"
 PROFILE="${NOTARY_PROFILE:-rume-notary}"
-IDENTITY="${APPLE_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}"
+IDENTITY="$(sh scripts/identity.sh)"
 OUT=src-tauri/target/universal-apple-darwin/release/bundle
 
 [ -n "$IDENTITY" ] || { echo "no Developer ID Application certificate in the keychain"; exit 1; }

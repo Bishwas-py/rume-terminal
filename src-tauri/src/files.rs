@@ -43,12 +43,18 @@ pub(crate) async fn write_file(path: String, text: String) -> Result<(), String>
     std::fs::write(&path, text).map_err(|e| e.to_string())
 }
 
-pub(crate) fn project_files(dir: &str) -> Vec<(String, u64)> {
-    static CACHE: LazyLock<Mutex<HashMap<String, core::Recent<Vec<(String, u64)>>>>> = LazyLock::new(Default::default);
+type Listed = (String, Vec<(String, u64)>);
+
+pub(crate) fn project_files(dir: &str) -> Listed {
+    static CACHE: LazyLock<Mutex<HashMap<String, core::Recent<Listed>>>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap();
     cache.entry(dir.to_string()).or_default().get(Instant::now(), Duration::from_secs(15), || {
-        let root = Path::new(dir);
-        git_in(root)(&["ls-files", "-co", "--exclude-standard"])
+        let top = git_in(Path::new(dir))(&["rev-parse", "--show-toplevel"]).trim().to_string();
+        if top.is_empty() {
+            return (dir.to_string(), Vec::new());
+        }
+        let root = Path::new(&top);
+        let files = git_in(root)(&["ls-files", "-co", "--exclude-standard"])
             .lines()
             .take(20_000)
             .map(|rel| {
@@ -56,7 +62,8 @@ pub(crate) fn project_files(dir: &str) -> Vec<(String, u64)> {
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
                 (rel.to_string(), at)
             })
-            .collect()
+            .collect();
+        (top, files)
     }).clone()
 }
 

@@ -1,6 +1,13 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, inside, insertAfter, keepOrder, moved, projectAt, shiftOf } from './tabs';
+import { dropAt, inside, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, working } from './tabs';
+
+test('an agent counts as working only while it prints or waits on you, any other program always does', () => {
+  expect(working({ agent: true, quiet: 60_000, waiting: false })).toBe(false);
+  expect(working({ agent: true, quiet: 500, waiting: false })).toBe(true);
+  expect(working({ agent: true, quiet: 60_000, waiting: true })).toBe(true);
+  expect(working({ agent: false, quiet: 60_000, waiting: false })).toBe(true);
+});
 
 test('a folder belongs to the most specific project it sits inside, by whole folder names', () => {
   const projects = ['/Users/sam/Projects/alpha', '/Users/sam/Projects/beta', '/Users/sam/Projects/alpha/tools/gamma'];
@@ -48,4 +55,12 @@ describe('dragging a tab', () => {
     expect(moved(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd']);
     expect(moved(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
   });
+});
+
+test('the suggestion panel shows only on an empty prompt, below the cursor unless that runs off the screen', () => {
+  const at = { top: 100, height: 20, count: 4, screenH: 600 };
+  expect(picksTop({ ...at, atPrompt: false })).toBeNull();
+  expect(picksTop({ ...at, atPrompt: true, count: 0 })).toBeNull();
+  expect(picksTop({ ...at, atPrompt: true })).toBe(120);
+  expect(picksTop({ ...at, atPrompt: true, top: 550 })).toBe(450);
 });

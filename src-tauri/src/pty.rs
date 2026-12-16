@@ -1,7 +1,97 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::Condvar;
 
 pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
+
+const FRAME: Duration = Duration::from_millis(16);
+const BATCH_MAX: usize = 128 * 1024;
+const BACKLOG_HIGH: usize = 384 * 1024;
+const BACKLOG_LOW: usize = 64 * 1024;
+const BACKLOG_STALE: Duration = Duration::from_secs(2);
+
+fn take_whole_chars(carry: &mut Vec<u8>) -> String {
+    let upto = match std::str::from_utf8(carry) {
+        Ok(_) => carry.len(),
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        Err(_) => carry.len(),
+    };
+    let text = String::from_utf8_lossy(&carry[..upto]).into_owned();
+    carry.drain(..upto);
+    text
+}
+
+fn send_per_frame(rx: Receiver<Vec<u8>>, frame: Duration, max: usize, mut send: impl FnMut(String)) {
+    let mut carry = Vec::new();
+    let mut last = Instant::now() - frame;
+    while let Ok(first) = rx.recv() {
+        carry.extend(first);
+        let due = last + frame;
+        loop {
+            while carry.len() < max {
+                let Ok(more) = rx.try_recv() else { break };
+                carry.extend(more);
+            }
+            let now = Instant::now();
+            if now >= due || carry.len() >= max {
+                break;
+            }
+            match rx.recv_timeout(due - now) {
+                Ok(more) => carry.extend(more),
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let text = take_whole_chars(&mut carry);
+        if !text.is_empty() {
+            send(text);
+        }
+        last = Instant::now();
+    }
+    if !carry.is_empty() {
+        send(String::from_utf8_lossy(&carry).into_owned());
+    }
+}
+
+pub(crate) struct Backlog {
+    bytes: Mutex<usize>,
+    drained: Condvar,
+    high: usize,
+    low: usize,
+    stale: Duration,
+}
+
+impl Backlog {
+    fn new(high: usize, low: usize, stale: Duration) -> Self {
+        Backlog { bytes: Mutex::new(0), drained: Condvar::new(), high, low, stale }
+    }
+
+    fn sent(&self, n: usize) {
+        *self.bytes.lock().unwrap() += n;
+    }
+
+    fn parsed(&self, n: usize) {
+        let mut bytes = self.bytes.lock().unwrap();
+        *bytes = bytes.saturating_sub(n);
+        if *bytes <= self.low {
+            self.drained.notify_all();
+        }
+    }
+
+    fn wait_for_room(&self) {
+        let mut bytes = self.bytes.lock().unwrap();
+        if *bytes <= self.high {
+            return;
+        }
+        while *bytes > self.low {
+            let (b, wait) = self.drained.wait_timeout(bytes, self.stale).unwrap();
+            bytes = b;
+            if wait.timed_out() {
+                *bytes = 0;
+            }
+        }
+    }
+}
 
 fn watch(app: &AppHandle, st: &App, folder: &str) -> Result<(), String> {
     // all of ~ would report every file any program writes anywhere under home; tabs there show their agent's files instead
@@ -72,73 +162,50 @@ pub(crate) fn pty_open(app: AppHandle, st: State<App>, id: String, folder: Strin
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-    let (app2, id2) = (app.clone(), id.clone());
-    // Output is batched: TUIs (Claude Code, spinners) write hundreds of tiny chunks a second, and every
-    // emit runs script on the webview's main thread. Gather what arrives within a few ms into one emit.
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let (app3, id3) = (app.clone(), id.clone());
-    std::thread::spawn(move || {
-        use std::sync::mpsc::RecvTimeoutError;
-        use std::time::{Duration, Instant};
-        const WINDOW: Duration = Duration::from_millis(5);
-        const MAX: usize = 256 * 1024;
-        while let Ok(mut batch) = rx.recv() {
-            let until = Instant::now() + WINDOW;
-            let mut open = true;
-            while batch.len() < MAX {
-                match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                    Ok(more) => batch.push_str(&more),
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => { open = false; break; }
-                }
-            }
-            let _ = app3.emit("pty", (&id3, batch));
-            if !open {
-                break;
-            }
-        }
-        if !QUITTING.load(Ordering::Relaxed) {
-            let _ = app3.emit("pty-exit", &id3);
-        }
-    });
+    let backlog = Arc::new(Backlog::new(BACKLOG_HIGH, BACKLOG_LOW, BACKLOG_STALE));
+    let (tx, rx) = sync_channel::<Vec<u8>>(256);
+    let (gate, app1, id1) = (backlog.clone(), app.clone(), id.clone());
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
-        let mut carry: Vec<u8> = Vec::new();
         // ConPTY opens by asking where the cursor is (ESC[6n) and prints nothing until it hears back.
         // The page may not be listening yet, so Rume answers that first question itself.
         let mut asked = os::WINDOWS;
-        while let Ok(n) = reader.read(&mut buf) {
+        loop {
+            gate.wait_for_room();
+            let Ok(n) = reader.read(&mut buf) else { break };
             if n == 0 {
                 break;
             }
-            carry.extend_from_slice(&buf[..n]);
-            let upto = match std::str::from_utf8(&carry) {
-                Ok(_) => carry.len(),
-                Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                Err(_) => carry.len(),
-            };
-            let mut text = String::from_utf8_lossy(&carry[..upto]).into_owned();
-            carry.drain(..upto);
+            let mut chunk = buf[..n].to_vec();
             if std::mem::take(&mut asked) {
-                if let Some(at) = text.find("\x1b[6n") {
-                    text.replace_range(at..at + 4, "");
-                    let st = app2.state::<App>();
+                if let Some(at) = chunk.windows(4).position(|w| w == b"\x1b[6n") {
+                    chunk.drain(at..at + 4);
+                    let st = app1.state::<App>();
                     for _ in 0..200 {
-                        if let Some(s) = st.sessions.lock().unwrap().get_mut(&id2) {
+                        if let Some(s) = st.sessions.lock().unwrap().get_mut(&id1) {
                             let _ = s.writer.write_all(os::cursor_report(row.unwrap_or(0)).as_bytes());
                             break;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        std::thread::sleep(Duration::from_millis(10));
                     }
                 }
             }
-            if !text.is_empty() && tx.send(text).is_err() {
+            if !chunk.is_empty() && tx.send(chunk).is_err() {
                 break;
             }
         }
-        drop(tx); // the batcher flushes what is left, then reports the exit
     });
-    st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new(), folder: folder.clone() });
+    let (app2, id2, count) = (app.clone(), id.clone(), backlog.clone());
+    std::thread::spawn(move || {
+        send_per_frame(rx, FRAME, BATCH_MAX, |text| {
+            count.sent(text.len());
+            let _ = app2.emit("pty", (&id2, &text, text.len()));
+        });
+        if !QUITTING.load(Ordering::Relaxed) {
+            let _ = app2.emit("pty-exit", &id2);
+        }
+    });
+    st.sessions.lock().unwrap().insert(id.clone(), Session { writer, master: pair.master, child, line: String::new(), folder: folder.clone(), backlog });
     watch(&app, &st, &folder)?;
     let picks = picks_for(&st, &folder, None);
     record(&app, &st, &folder, None);
@@ -163,6 +230,13 @@ pub(crate) fn pty_write(app: AppHandle, st: State<App>, id: String, data: String
         let _ = app.emit("command", (&id, cmd));
     });
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn pty_parsed(st: State<App>, id: String, bytes: usize) {
+    if let Some(s) = st.sessions.lock().unwrap().get(&id) {
+        s.backlog.parsed(bytes);
+    }
 }
 
 #[tauri::command]
@@ -192,4 +266,89 @@ pub(crate) fn move_tab(app: AppHandle, st: State<App>, id: String, folder: Strin
     }
     drop(ss);
     watch(&app, &st, &folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn a_character_split_across_reads_is_held_until_it_is_whole() {
+        let euro = "€".as_bytes();
+        let mut carry = b"a".to_vec();
+        carry.extend_from_slice(&euro[..2]);
+        assert_eq!(take_whole_chars(&mut carry), "a");
+        carry.extend_from_slice(&euro[2..]);
+        assert_eq!(take_whole_chars(&mut carry), "€");
+        assert!(carry.is_empty());
+    }
+
+    #[test]
+    fn output_waiting_together_goes_out_as_one_batch_and_a_lone_keystroke_goes_out_at_once() {
+        let (tx, rx) = sync_channel(16);
+        for part in ["ab", "c", "d"] {
+            tx.send(part.as_bytes().to_vec()).unwrap();
+        }
+        let sent = Arc::new(Mutex::new(Vec::<(String, Instant)>::new()));
+        let log = sent.clone();
+        let pacer = std::thread::spawn(move || send_per_frame(rx, Duration::from_millis(16), 1 << 20, |text| log.lock().unwrap().push((text, Instant::now()))));
+        std::thread::sleep(Duration::from_millis(100));
+        let typed = Instant::now();
+        tx.send(b"e".to_vec()).unwrap();
+        drop(tx);
+        pacer.join().unwrap();
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["abcd", "e"]);
+        assert!(sent[1].1 - typed < Duration::from_millis(5));
+    }
+
+    #[test]
+    fn a_full_batch_goes_out_without_waiting_for_the_frame() {
+        let (tx, rx) = sync_channel(16);
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = sent.clone();
+        let pacer = std::thread::spawn(move || send_per_frame(rx, Duration::from_secs(10), 4, |text| log.lock().unwrap().push(text)));
+        tx.send(b"1".to_vec()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let started = Instant::now();
+        for part in ["23", "45", "6"] {
+            tx.send(part.as_bytes().to_vec()).unwrap();
+        }
+        drop(tx);
+        pacer.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(sent.lock().unwrap().concat(), "123456");
+    }
+
+    #[test]
+    fn reading_pauses_while_the_terminal_is_behind_and_resumes_once_it_catches_up() {
+        let backlog = Arc::new(Backlog::new(100, 20, Duration::from_secs(10)));
+        backlog.sent(150);
+        let waiter = backlog.clone();
+        let resumed = Arc::new(AtomicBool::new(false));
+        let flag = resumed.clone();
+        let reader = std::thread::spawn(move || {
+            waiter.wait_for_room();
+            flag.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        backlog.parsed(100);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!resumed.load(Ordering::SeqCst));
+        backlog.parsed(40);
+        reader.join().unwrap();
+        assert!(resumed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn reading_resumes_when_the_window_stops_reporting_back() {
+        let backlog = Backlog::new(100, 20, Duration::from_millis(50));
+        backlog.sent(500);
+        let started = Instant::now();
+        backlog.wait_for_room();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        backlog.sent(10);
+        backlog.wait_for_room();
+    }
 }

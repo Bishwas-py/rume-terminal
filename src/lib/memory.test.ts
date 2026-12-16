@@ -1,6 +1,15 @@
 // @ts-nocheck
 import { expect, test } from 'bun:test';
-import { isQuestion, recents, remembered, reusable, same } from './memory';
+import { isQuestion, recents, remembered, reusable, same, whenReady } from './memory';
+
+test('a worked out command runs when you are here, and waits in the palette when risky or you are away', () => {
+  expect(whenReady({ risky: false, here: true, onIt: true })).toBe('run');
+  expect(whenReady({ risky: false, here: true, onIt: false })).toBe('run');
+  expect(whenReady({ risky: true, here: true, onIt: true })).toBe('ask');
+  expect(whenReady({ risky: true, here: true, onIt: false })).toBe('hold');
+  expect(whenReady({ risky: false, here: false, onIt: true })).toBe('hold');
+  expect(whenReady({ risky: true, here: false, onIt: false })).toBe('hold');
+});
 
 const H = 3600_000;
 const now = 10 * 24 * H;

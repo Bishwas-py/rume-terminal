@@ -1,6 +1,14 @@
 export const keepOrder = (saved: string[], all: string[]) => [...saved.filter((id) => all.includes(id)), ...all.filter((id) => !saved.includes(id))];
 
-export const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + '/');
+export const working = ({ agent, quiet, waiting }: { agent: boolean; quiet: number; waiting: boolean }) => !agent || waiting || quiet < 3000;
+
+export function picksTop({ atPrompt, top, height, count, screenH }: { atPrompt: boolean; top: number; height: number; count: number; screenH: number }) {
+  if (!atPrompt || !count) return null;
+  const tall = (count + 1) * height;
+  return top + height + tall > screenH ? top - tall : top + height;
+}
+
+export const inside =(path: string, dir: string) => path === dir || path.startsWith(dir + '/');
 
 export const projectAt = (cwd: string, projects: string[]) =>
   projects.filter((p) => inside(cwd, p)).sort((a, b) => b.length - a.length)[0];

@@ -6,7 +6,7 @@
   import Output from '$lib/Output.svelte';
   import Prose from '$lib/Prose.svelte';
   import { marks, opensFiles } from '$lib/shape';
-  import { isQuestion, recents, remembered, type Past, type Recent } from '$lib/memory';
+  import { isQuestion, recents, remembered, whenReady, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
   import { base, isAbs, keyOf, mod, os } from '$lib/os.svelte';
 
@@ -15,7 +15,7 @@
   export type Did ={ done?: string; find?: string; cmd?: string; risky?: boolean; say?: string; unsure?: { id: string; say: string }[] };
   type Run = { id: string; key: string; title: string; cmd: string; folder: string; at: number; log: string; doing: string };
   export type Later = { request: string; cmd: string; folder: string; risky: boolean };
-  let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, onpick, onresume, onclose }: {
+  let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onresume, onclose }: {
     extra: Item[];
     tab: string;
     screen: () => string;
@@ -32,6 +32,7 @@
     onteach: (request: string, id: string) => Promise<Did>;
     onlog: (run: Run) => void;
     onlater: (later: Later) => void;
+    ondone: (run: Run, ok: boolean) => void;
     onpick: (it: Item) => void;
     onresume: (folder: string, session: string, cmd: string, live: number | null, anyway: boolean) => boolean;
     onclose: () => void;
@@ -206,6 +207,7 @@
   async function run(cmd: string, folder = current, title = q.trim()) {
     working = `$ ${cmd}`;
     const r = await invoke<{ run: Run; already: boolean; done: boolean; ok: boolean; output: string }>('run_command', { cmd, title, folder });
+    if (r.done && !alive) return ondone(r.run, r.ok);
     if (r.done) invoke('history_opened', { id: r.run.id }).then(loadPast);
     const found = r.done && r.ok ? r.output.trim().split('\n').filter(Boolean) : [];
     if (found.length === 1 && opensFiles(q) && marks(found[0]).segs.every((s) => s.tag === 'path')) return pick(fileItem(found[0]));
@@ -216,12 +218,9 @@
   }
 
   async function did(r: Did, request = q.trim(), folder = current) {
-    const watching = alive && scope === 'command' && q.trim() === request && (await getCurrentWindow().isFocused());
-    if (r.cmd && !watching) {
-      onlater({ request, cmd: r.cmd, folder, risky: !!r.risky });
-      if (alive) answer = 'Ready while you were away. Rume asks before doing it, see the notice.';
-      return;
-    }
+    const onIt = alive && scope === 'command' && q.trim() === request;
+    const when = r.cmd ? whenReady({ risky: !!r.risky, here: await getCurrentWindow().isFocused(), onIt }) : null;
+    if (when === 'hold') return onlater({ request, cmd: r.cmd!, folder, risky: !!r.risky });
     unsure = r.unsure ?? [];
     if (r.find) {
       if (!alive) return;
@@ -231,7 +230,7 @@
     }
     if (r.done) answer = r.done;
     else if (r.say) answer = r.say;
-    else if (r.risky) planned = r.cmd ?? '';
+    else if (when === 'ask') planned = r.cmd ?? '';
     else if (r.cmd) await run(r.cmd, folder, request);
     else if (!unsure.length) answer = 'not sure how to do that yet. say it another way, or try #project or #file';
     active = 0;
@@ -264,7 +263,7 @@
         if (planned) {
           const cmd = planned;
           planned = '';
-          await run(cmd);
+          await run(cmd, later?.folder ?? current);
         } else if (hit) {
           await run(hit.cmd, hit.folder, hit.request);
         } else {
@@ -346,7 +345,7 @@
   {:else if asking}
     <div class="answer dim">{scope === 'settings' ? 'changing the settings…' : scope === 'command' ? working : `${harness} is thinking…`}</div>
   {:else if planned}
-    <div class="answer"><div class="stack"><pre class="shellout">$ {planned}</pre><span class="dim small">{later ? 'Worked out while you were away. ' : ''}{planned.includes('git commit') ? 'Rume wrote this commit for you, so look it over. ' : !later || later.risky ? 'This one can delete or overwrite things. ' : ''}Perform? Enter runs it in {name(current) || '~'}, or change your words.</span></div></div>
+    <div class="answer"><div class="stack"><pre class="shellout">$ {planned}</pre><span class="dim small">{later ? 'Worked out while you were away. ' : ''}{planned.includes('git commit') ? 'Rume wrote this commit for you, so look it over. ' : !later || later.risky ? 'This one can delete or overwrite things. ' : ''}Perform? Enter runs it in {name(later?.folder ?? current) || '~'}, or change your words.</span></div></div>
   {:else if answer && scope === 'command' && answer.includes(`git isn't on this ${os.machine}`)}
     <div class="answer"><div class="stack">
       <p>Git isn't on this {os.machine} yet. {os.git_help[0]}, about a five minute install.</p>
