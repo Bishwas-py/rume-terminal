@@ -18,6 +18,7 @@
   import { openLink } from '$lib/links';
   import { assetSrc } from '$lib/assets';
   import { THEME_CHANGED } from '$lib/app-events';
+  import { everyInterval } from '$lib/timers';
   import { cellAt, fileLinks, hexColors, macKeySequence, screenKey, xtermLook, type Pick, type TermApi } from '$lib/terminal-text';
 
   let { id, visible, folder, icon, category, harness, showRow, register, onopen, onsize, onprompt, oncwd, intercept, onfile }: {
@@ -76,7 +77,7 @@
       changed = false;
       try { localStorage.setItem(screenKey(id), keep.serialize({ scrollback: 300, excludeModes: true, excludeAltBuffer: true })); } catch {}
     };
-    const saver = setInterval(save, 3000);
+    const stopSaving = everyInterval(save, 3000);
     window.addEventListener('pagehide', save);
     const send = (data: string) => invoke('pty_write', { id, data }).catch(() => {});
     el.addEventListener('webkitmouseforcedown', (e) => {
@@ -258,7 +259,7 @@
 
     return () => {
       ro.disconnect();
-      clearInterval(saver);
+      stopSaving();
       window.removeEventListener('pagehide', save);
       dark.removeEventListener('change', onScheme);
       window.removeEventListener(THEME_CHANGED, onScheme);

@@ -41,6 +41,7 @@
   import { ASSETS_HEIGHT, KEPT_TABS, OLD_FONT, shownKey, storedFlag, storedNumber, storeFlag, widthKey } from '$lib/storage';
   import { announceResize, announceTheme, findInFile, pickDigit, scrollIntoViewSoon } from '$lib/app-events';
   import { clampSize, dragToResize } from '$lib/pointer-drag';
+  import { everyInterval } from '$lib/timers';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
 
@@ -1199,10 +1200,10 @@
   }
 
   onMount(() => {
-    const follow = setInterval(followFolders, 3000);
+    const stopFollowing = everyInterval(followFolders, 3000);
     window.addEventListener('focus', followFolders);
     return () => {
-      clearInterval(follow);
+      stopFollowing();
       window.removeEventListener('focus', followFolders);
     };
   });
@@ -1254,7 +1255,7 @@
     const offs: (() => void)[] = [];
     (async () => {
       indexing = [];
-      const spinner = setInterval(() => (spin = (spin + 1) % SPIN.length), 80);
+      const stopSpinning = everyInterval(() => (spin = (spin + 1) % SPIN.length), 80);
       await refreshThemes();
       await applyTheme(themes.current);
       const data = await invoke<{ folders: Folder[]; log: Entry[]; harness: string; indexed: boolean; settings: Settings; moved: [string, string][] }>('load');
@@ -1320,7 +1321,7 @@
         off();
         folders = (await invoke<{ folders: Folder[] }>('load')).folders;
       }
-      clearInterval(spinner);
+      stopSpinning();
       indexing = null;
       const page = await invoke<string | null>('kept_page').catch(() => null);
       if (page) { unpack(page, localStorage); readLayout(); }
@@ -1355,14 +1356,14 @@
         drop(id);
       }));
     })();
-    const tick = setInterval(() => {
+    const stopTicking = everyInterval(() => {
       now = Date.now();
       for (const f of folders) if (f.state === 'running' && f.out && now - f.out > 2500) f.state = 'idle';
       for (const s of Object.values(sess)) if (s.state === 'running' && now - s.out > 2500) s.state = 'idle';
       if (Math.floor(now / 1000) % 2 === 0) pollTasks();
       else readNames();
     }, 1000);
-    return () => { clearInterval(tick); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('blur', hide); document.documentElement.removeEventListener('mouseleave', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
+    return () => { stopTicking(); offs.forEach((o) => o()); themeStyle.remove(); removeEventListener('mousemove', track); removeEventListener('mouseover', over); removeEventListener('mousedown', hide); removeEventListener('blur', hide); document.documentElement.removeEventListener('mouseleave', hide); removeEventListener('contextmenu', noWebMenu); removeEventListener('keydown', shortcut, true); };
   });
 </script>
 

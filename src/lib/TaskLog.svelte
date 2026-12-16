@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { dropOverwrittenLines, stripEscapes } from '$lib/ansi';
+  import { everyInterval } from '$lib/timers';
 
   let { path, title, visible }: { path: string; title: string; visible: boolean } = $props();
   let text = $state('');
@@ -20,8 +21,7 @@
       if (stick) requestAnimationFrame(() => (box.scrollTop = box.scrollHeight));
     };
     pull();
-    const t = setInterval(pull, 1000);
-    return () => clearInterval(t);
+    return everyInterval(pull, 1000);
   });
 </script>
 

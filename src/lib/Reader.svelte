@@ -10,6 +10,7 @@
   import { markdownHtml } from '$lib/markdown';
   import { changedLines, countChanges } from '$lib/diff';
   import { FIND_IN_FILE } from '$lib/app-events';
+  import { everyInterval } from '$lib/timers';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import DOMPurify from 'dompurify';
 
@@ -114,10 +115,10 @@
       if (d !== diff) diff = d;
     };
     pull();
-    const t = setInterval(pull, 1500);
+    const stopPulling = everyInterval(pull, 1500);
     window.addEventListener(FIND_IN_FILE, find);
     return () => {
-      clearInterval(t);
+      stopPulling();
       window.removeEventListener(FIND_IN_FILE, find);
       editor?.destroy();
     };

@@ -13,6 +13,7 @@
   import { base } from '$lib/paths';
   import { duration } from '$lib/format';
   import { assetSrc } from '$lib/assets';
+  import { everyInterval } from '$lib/timers';
   import { ACTS, doItem, fileItem as fileAt, footerHints, GROUP, matchingScopes, placeholderFor, scopeFromPrefix, scopeHint, TWICE, typedScope, type Did, type Item, type Later, type Run, type Thinking } from '$lib/search-scopes';
 
   let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onresume, onclose }: {
@@ -68,8 +69,7 @@
     loadPast();
     const load = () => invoke<Run[]>('running_commands').then((r) => { running = r; now = Date.now(); }).catch(() => {});
     load();
-    const t = setInterval(load, 1000);
-    return () => clearInterval(t);
+    return everyInterval(load, 1000);
   });
   let timer: ReturnType<typeof setTimeout>;
   let look = $state('');
