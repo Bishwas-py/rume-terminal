@@ -1,0 +1,148 @@
+use crate::os::{is_abs, slash, Slash};
+use crate::paths::expand;
+use crate::storage::activity::Event;
+use std::path::{Path, PathBuf};
+
+pub fn parse_shell_history(text: &str) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    let mut stamp = 0u64;
+    let mut lines = text.lines().peekable();
+    let mut push = |at: u64, cmd: String| {
+        if !cmd.trim().is_empty() {
+            out.push((at, cmd));
+        }
+    };
+    while let Some(line) = lines.next() {
+        let (at, mut cmd) = if let Some((meta, cmd)) = line.strip_prefix(": ").and_then(|r| r.split_once(';')) {
+            (meta.split(':').next().and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or(0) * 1000, cmd.to_string())
+        } else if let Some(ts) = line.strip_prefix('#').and_then(|t| t.trim().parse::<u64>().ok()) {
+            stamp = ts * 1000;
+            continue;
+        } else if let Some(cmd) = line.strip_prefix("- cmd: ") {
+            let when = lines.peek().and_then(|n| n.trim().strip_prefix("when: ")).and_then(|w| w.parse::<u64>().ok());
+            if when.is_some() {
+                lines.next();
+            }
+            (when.unwrap_or(0) * 1000, cmd.to_string())
+        } else if line.starts_with("  ") {
+            continue;
+        } else {
+            (std::mem::take(&mut stamp), line.to_string())
+        };
+        while cmd.ends_with('\\') {
+            let Some(next) = lines.next() else { break };
+            cmd.push('\n');
+            cmd.push_str(next);
+        }
+        push(at, cmd);
+    }
+    out
+}
+
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+// ponytail: plain zsh history has no folders, so cd lines are replayed; a folder it cannot place stays global.
+pub fn replay(cmds: &[(u64, String)], home: &Path, known: &[PathBuf]) -> Vec<Event> {
+    let (mut cwd, mut prev): (Option<PathBuf>, Option<PathBuf>) = (None, None);
+    let mut last_at = 0u64;
+    let mut out = Vec::new();
+    for (at, cmd) in cmds {
+        if *at > 0 && last_at > 0 && at.saturating_sub(last_at) > 30 * 60_000 {
+            (cwd, prev) = (None, None);
+        }
+        if *at > 0 {
+            last_at = *at;
+        }
+        for seg in cmd.split("&&").flat_map(|s| s.split(';')).map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(arg) = ["cd", "Set-Location", "sl"].iter().find_map(|c| if seg == *c { Some("") } else { seg.strip_prefix(&format!("{c} ")) }) else {
+                let folder = cwd.as_ref().map(|p| p.slash()).unwrap_or_default();
+                out.push(Event { at: *at, folder, cmd: Some(seg.to_string()) });
+                continue;
+            };
+            let t = arg.trim().trim_matches(|c| c == '"' || c == '\'').trim_end_matches(['/', '\\']);
+            let by_name = || {
+                let name = Path::new(t).file_name();
+                known.iter().find(|k| name.is_some() && k.file_name() == name).cloned()
+            };
+            let next = match t {
+                "" => Some(home.to_path_buf()),
+                "-" => prev.clone(),
+                t if t == "~" || t.starts_with("~/") => Some(expand(t, home)),
+                t if is_abs(t) => Some(PathBuf::from(slash(t))),
+                t => cwd.iter().chain([&home.to_path_buf()]).map(|c| normalize(&c.join(t))).find(|p| p.is_dir()).or_else(by_name),
+            };
+            prev = cwd.take();
+            cwd = next.map(|p| normalize(&p)).filter(|p| p.is_dir());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn shell_history_reads_zsh_bash_and_fish_formats() {
+        let zsh = ": 1700000000:0;git status\n: 1700000060:0;echo one \\\ntwo\nls\n";
+        assert_eq!(
+            parse_shell_history(zsh),
+            vec![(1_700_000_000_000, "git status".into()), (1_700_000_060_000, "echo one \\\ntwo".into()), (0, "ls".into())]
+        );
+        assert_eq!(parse_shell_history("#1700000000\nmake\n"), vec![(1_700_000_000_000, "make".into())]);
+        assert_eq!(parse_shell_history("- cmd: cargo test\n  when: 1700000000\n"), vec![(1_700_000_000_000, "cargo test".into())]);
+    }
+
+    #[test]
+    fn replay_follows_cd_and_resolves_relative_names_against_known_projects() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().canonicalize().unwrap();
+        let (game, site) = (home.join("Projects/game"), home.join("Projects/site"));
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&site).unwrap();
+        let known = vec![game.clone(), site.clone()];
+        let c = |s: &str| (5u64, s.to_string());
+        let e = replay(
+            &[c("claude"), c("cd ../game"), c("bun dev"), c("cd ~/Projects/site && bun run build"), c("cd .."), c("ls"), c("cd -"), c("git status"), c("cd Projects/game"), c("make"), c("cd nowhere"), c("pwd")],
+            &home,
+            &known,
+        );
+        let s = |p: &Path| crate::os::slash(p.to_string_lossy().trim_start_matches(r"\\?\"));
+        let got: Vec<(String, &str)> = e.iter().map(|e| (e.folder.clone(), e.cmd.as_deref().unwrap())).collect();
+        assert_eq!(
+            got,
+            [
+                (String::new(), "claude"),
+                (s(&game), "bun dev"),
+                (s(&site), "bun run build"),
+                (s(&home.join("Projects")), "ls"),
+                (s(&site), "git status"),
+                (s(&game), "make"),
+                (String::new(), "pwd"),
+            ]
+        );
+    }
+
+    #[test]
+    fn replay_forgets_the_folder_after_a_long_gap() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().to_string_lossy().into_owned();
+        let e = replay(&[(1, format!("cd {a}")), (2, "make".into()), (2 + 3_600_000, "make".into())], Path::new("/u"), &[]);
+        assert_eq!(e[0].folder, crate::os::slash(&a));
+        assert_eq!(e[1].folder, "");
+    }
+
+}

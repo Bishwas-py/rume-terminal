@@ -1,19 +1,25 @@
 use crate::agents::asking::ask_harness;
 use crate::agents::{registry, transcript};
 use crate::os::{self, Shell, Slash};
-use crate::{core, home, kind_of, name_of, tab_folder, App, Asset};
+use crate::expiring::Recent;
+use crate::files::kind_of;
+use crate::paths::{expand, name_of};
+use crate::secrets::masked;
+use crate::system::process::Proc;
+use crate::terminal::tasks::{ai_name, prog, run_name};
+use crate::{home, tab_folder, App, Asset};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
-pub(crate) fn procs_within(age: Duration) -> Vec<core::Proc> {
-    static CACHE: LazyLock<Mutex<core::Recent<Vec<core::Proc>>>> = LazyLock::new(Default::default);
+pub(crate) fn procs_within(age: Duration) -> Vec<Proc> {
+    static CACHE: LazyLock<Mutex<Recent<Vec<Proc>>>> = LazyLock::new(Default::default);
     CACHE.lock().unwrap().get(Instant::now(), age, || os::procs()).clone()
 }
 
-pub(crate) fn procs() -> Vec<core::Proc> {
+pub(crate) fn procs() -> Vec<Proc> {
     procs_within(Duration::from_secs(1))
 }
 
@@ -65,7 +71,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
         let made = agent.live_transcript_file(&home(), pid).map(|f| transcript::written_paths(&f)).unwrap_or_default();
         let since = agent.live_started(&home(), pid).unwrap_or(0);
         Ok(made.into_iter().filter_map(|p| {
-            let full = core::expand(&p, &home());
+            let full = expand(&p, &home());
             let kind = kind_of(&full);
             let meta = std::fs::metadata(&full).ok().filter(|m| m.is_file() && m.len() > 0 && matches!(kind, "image" | "video" | "audio" | "doc"))?;
             let at = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
@@ -119,7 +125,7 @@ fn agent_named(h: &'static registry::Harness, pid: u32, secs: u64, folder: &str)
 
 pub(crate) fn run_label(cmd: &str, secs: u64, ai: &str, folder: &str) -> String {
     static NAMED: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
-    let plain = core::run_name(cmd);
+    let plain = run_name(cmd);
     if ai.is_empty() || secs < 3 {
         return plain;
     }
@@ -132,23 +138,23 @@ pub(crate) fn run_label(cmd: &str, secs: u64, ai: &str, folder: &str) -> String 
     let prompt = format!(
         "Give this running terminal process a short name of one to three lowercase words that says what it is doing, \
          like \"dev server\", \"test watcher\" or \"db migration\".\nProject folder: {}\nCommand: {}\nReply with only the name.",
-        name_of(folder), core::masked(&cmd)
+        name_of(folder), masked(&cmd)
     );
     std::thread::spawn(move || {
-        if let Some(n) = ask_harness(&ai, &prompt).ok().as_deref().and_then(core::ai_name) {
+        if let Some(n) = ask_harness(&ai, &prompt).ok().as_deref().and_then(ai_name) {
             NAMED.lock().unwrap().insert(cmd, Some(n));
         }
     });
     plain
 }
 
-pub(crate) fn name_tab(procs: &[core::Proc], shell: u32, folder: &str, ai: &str) -> Option<Named> {
+pub(crate) fn name_tab(procs: &[Proc], shell: u32, folder: &str, ai: &str) -> Option<Named> {
     let me = procs.iter().find(|p| p.pid == shell)?;
     let named = match (registry::under(procs, shell), registry::foreground(procs, shell)) {
         (Some((h, pid)), _) => agent_named(h, pid, procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.secs), folder),
         (None, Some(front)) => Named { name: run_label(&front.cmd, front.secs, ai, folder), ..Default::default() },
         // an idle shell is named for itself (bash), not its arguments (Rume's own startup file)
-        (None, None) => Named { name: Shell::label(core::prog(&me.cmd)), ..Default::default() },
+        (None, None) => Named { name: Shell::label(prog(&me.cmd)), ..Default::default() },
     };
     Some(Named { busy: registry::running(procs, shell).is_some(), ..named })
 }
@@ -186,7 +192,7 @@ pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Bu
                 let asked = h.live_transcript(&home(), p.pid).and_then(|t| transcript::last_asks(&t, 1).pop());
                 Busy { what: h.bin.into(), agent: true, title: (named.name != h.bin).then_some(named.name), secs: p.secs, asked }
             }
-            None => Busy { what: core::masked(&p.cmd), agent: false, title: None, secs: p.secs, asked: None },
+            None => Busy { what: masked(&p.cmd), agent: false, title: None, secs: p.secs, asked: None },
         })
     })
     .await

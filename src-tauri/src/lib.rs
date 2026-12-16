@@ -1,10 +1,24 @@
 mod agents;
 mod answers;
-mod core;
+mod clock;
+mod expiring;
 mod files;
+mod git;
 mod intent;
 mod os;
+mod paths;
+mod projects;
+mod screen_text;
+mod search;
+mod secrets;
+mod shell_history;
+mod shell_words;
+mod short_text;
+mod storage;
+mod system;
 mod terminal;
+#[cfg(test)]
+mod test_folders;
 mod themes;
 
 use os::{Shell, Slash};
@@ -14,7 +28,29 @@ use files::project_files;
 use agents::asking::{ask_harness, bullets, harness};
 use terminal::pty;
 
-use core::{cap_about, live_line, describe, find_moved, relink_lines,nearest_dir, pick_git, project_count, project_id, project_tools, fact_line,git_brief, peek_text, theme_from, ABOUT_MAX,category, path_slug, feed_input, find_icon, is_ignored, is_root, kind_of, move_old_data, name_of, task_items, find_bin, short_error, find_tasks, parse_lsof_files, Task, all_projects, common_roots, parse_history, parse_shell_history, project_hints, replay, first_folders, bare_command, named_folder, needs_ok, repo_in, run_key, search, shared_parents, suggest, usual_folders, Child, Event, Item, Prompt};
+use agents::sessions::{parse_history, recent_sessions, session_hits, usual_folders, Kept, Prompt, RecentFolder};
+use files::{is_ignored, rank_files};
+use git::{git_brief, pick_git, repo_in};
+use paths::{name_of, nearest_dir, path_slug, real_links};
+use projects::detect::{all_projects, common_roots, first_folders, is_root, project_count, shared_parents, Child};
+use projects::icons::find_icon;
+use projects::identity::{category, describe, project_id};
+use projects::moves::find_moved;
+use projects::statements::fact_line;
+use projects::tooling::project_hints;
+use search::{search, task_items, Item};
+use secrets::masked;
+use shell_history::{parse_shell_history, replay};
+use shell_words::bare_command;
+use short_text::{cap_about, ABOUT_MAX};
+use storage::activity::{relink_lines, Event};
+use storage::app_files::move_old_data;
+use system::process::parse_lsof_files;
+use terminal::runs::{live_line, run_key};
+use terminal::suggestions::{needs_ok, suggest};
+use terminal::tasks::{find_tasks, Task};
+use terminal::typed_line::feed_input;
+use themes::import::theme_from;
 use portable_pty::MasterPty;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -47,7 +83,7 @@ struct App {
     events: Mutex<Vec<Event>>,
     runs: Mutex<HashMap<String, Run>>,
     ready: Mutex<Option<Option<String>>>,
-    titles: Mutex<HashMap<PathBuf, (std::time::SystemTime, core::Kept)>>,
+    titles: Mutex<HashMap<PathBuf, (std::time::SystemTime, Kept)>>,
     history_at: Mutex<Vec<Option<std::time::SystemTime>>>,
 }
 
@@ -56,7 +92,7 @@ fn history_files() -> Vec<PathBuf> {
     registry::ALL.iter().filter_map(|x| Some(x.root(&h).join(x.history?))).filter(|p| p.is_file()).collect()
 }
 
-fn read_histories() -> (Vec<core::RecentFolder>, Vec<Prompt>, Vec<Option<std::time::SystemTime>>) {
+fn read_histories() -> (Vec<RecentFolder>, Vec<Prompt>, Vec<Option<std::time::SystemTime>>) {
     let (mut folders, mut prompts, mut stamps) = (Vec::new(), Vec::new(), Vec::new());
     for file in history_files() {
         stamps.push(file.metadata().and_then(|m| m.modified()).ok());
@@ -78,7 +114,7 @@ fn fresh_prompts(st: &App) {
     }
 }
 
-fn kept_sessions(st: &App) -> HashMap<String, core::Kept> {
+fn kept_sessions(st: &App) -> HashMap<String, Kept> {
     let h = home();
     let mut cache = st.titles.lock().unwrap();
     registry::newest_each(registry::with_sessions(&h).flat_map(|x| x.kept(&h, &mut cache)).collect::<Vec<_>>())
@@ -776,7 +812,7 @@ fn folder_context(dir: &Path) -> String {
             let full = git(&["diff", "HEAD"]);
             parts.push(format!("diff (start):\n{}", full.chars().take(3000).collect::<String>()));
         }
-        let remotes: Vec<String> = git(&["remote", "-v"]).lines().filter(|l| l.ends_with("(fetch)")).map(|l| core::masked(l.trim_end_matches(" (fetch)")).replace('\t', " ")).collect();
+        let remotes: Vec<String> = git(&["remote", "-v"]).lines().filter(|l| l.ends_with("(fetch)")).map(|l| masked(l.trim_end_matches(" (fetch)")).replace('\t', " ")).collect();
         if !remotes.is_empty() {
             parts.push(format!("remotes:\n{}", remotes.join("\n")));
         }
@@ -798,7 +834,7 @@ async fn command_for(request: String, folder: String, projects: Vec<String>, see
     let folder = or_home(folder);
     let reply =tauri::async_runtime::spawn_blocking(move || {
         let list: String = projects.iter().take(60).map(|p| format!("- {} ({}) {p}\n", name_of(p), category(Path::new(p)))).collect();
-        let seen = core::real_links(seen, &home());
+        let seen = real_links(seen, &home());
         let seen = if seen.is_empty() { String::new() } else {
             format!("Links and files recently shown in their terminal, newest last. Use one only when the request clearly refers to something shown there (the preview, that page, that link); otherwise ignore this list:\n{}\n\n", bullets(&seen))
         };
@@ -978,7 +1014,7 @@ async fn palette_home(app: AppHandle, current: String) -> Result<Vec<Item>, ()> 
         let st = app.state::<App>();
         let prompts = st.prompts.lock().unwrap().clone();
         let kept = kept_sessions(&st);
-        let mut items: Vec<Item> = core::recent_sessions(&kept, 4).into_iter().map(|(id, title, k)| {
+        let mut items: Vec<Item> = recent_sessions(&kept, 4).into_iter().map(|(id, title, k)| {
             Item { kind: "session".into(), title, sub: format!("{} · {}", k.harness, name_of(&k.folder)), folder: k.folder.clone(), path: Some(id) }
         }).collect();
         let usual: Vec<Item> = usual_folders(&prompts, now(), 6).into_iter()
@@ -1287,7 +1323,7 @@ fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<Strin
     let code: Vec<Item> = match current.filter(|d| !d.is_empty() && kind.as_deref().is_none_or(|k| k == "file")) {
         Some(dir) => {
             let (root, files) = project_files(&dir);
-            core::rank_files(&files, &query, if kind.is_some() { 30 } else { 5 })
+            rank_files(&files, &query, if kind.is_some() { 30 } else { 5 })
                 .into_iter()
                 .map(|rel| Item { kind: "file".into(), title: name_of(&rel), sub: rel.clone(), folder: dir.clone(), path: Some(format!("{root}/{rel}")) })
                 .collect()
@@ -1297,7 +1333,7 @@ fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<Strin
     let sessions: Vec<Item> = if kind.as_deref().is_none_or(|k| k == "session") {
         fresh_prompts(st);
         let kept = kept_sessions(st);
-        core::session_hits(&st.prompts.lock().unwrap(), &kept, &query, 5).into_iter().map(|h| {
+        session_hits(&st.prompts.lock().unwrap(), &kept, &query, 5).into_iter().map(|h| {
             let sub = [h.harness.as_str(), &name_of(&h.folder), &h.said].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             Item { kind: "session".into(), title: h.title.unwrap_or_else(|| h.said.clone()), sub, folder: h.folder, path: Some(h.session) }
         }).collect()

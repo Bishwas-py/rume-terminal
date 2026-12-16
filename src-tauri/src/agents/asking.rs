@@ -2,7 +2,10 @@ use crate::agents::registry;
 use crate::agents::tabs::{live_agent, shell_of};
 use crate::agents::transcript;
 use crate::os;
-use crate::{bin_dirs, find_bin, folder_context, home, name_of, named_folder, nearest_dir, or_home, shell_name, short_error, App, Item};
+use crate::paths::{name_of, nearest_dir};
+use crate::search::Item;
+use crate::system::programs::{find_bin, short_error};
+use crate::{bin_dirs, folder_context, home, or_home, shell_name, App};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -187,4 +190,26 @@ async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Re
         "Someone is searching their own past work on this Mac.\nQuestion: {query}\n\nClosest matches from a local search:\n{list}\nAnswer in one or two plain sentences: which folder, and what was done there. If nothing fits, say so. No markdown."
     );
     tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string())?
+}
+
+pub fn named_folder(answer: &str, folders: &[String]) -> Option<String> {
+    let said = answer.to_lowercase();
+    folders.iter()
+        .filter_map(|f| said.find(&name_of(f).to_lowercase()).map(|at| (at, f)))
+        .min_by_key(|(at, _)| *at)
+        .map(|(_, f)| f.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_opens_the_folder_it_names_first() {
+        let folders = ["/p/alpha.site".to_string(), "/p/beta-tool".into(), "/p/gamma".into()];
+        let said = "Most likely the gamma folder, where X was done. The other candidate is beta-tool.";
+        assert_eq!(named_folder(said, &folders), Some("/p/gamma".into()));
+        assert_eq!(named_folder("Nothing fits that.", &folders), None);
+        assert_eq!(named_folder("It is in Beta-Tool.", &folders), Some("/p/beta-tool".into()));
+    }
 }

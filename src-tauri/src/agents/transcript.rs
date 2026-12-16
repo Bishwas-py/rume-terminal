@@ -1,4 +1,6 @@
-use crate::core::{one_line, path_slug, printed_paths};
+use crate::paths::path_slug;
+use crate::screen_text::printed_paths;
+use crate::short_text::one_line;
 use crate::os::Slash;
 use serde_json::Value;
 use std::path::Path;

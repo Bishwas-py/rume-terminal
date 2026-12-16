@@ -1,0 +1,44 @@
+use std::path::PathBuf;
+
+pub fn find_bin(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let names = crate::os::exe_names(name);
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| crate::os::runnable(p))
+}
+
+pub fn short_error(h: &str, stderr: &str) -> String {
+    match stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(l) => format!("{h} could not start: {l}").chars().take(200).collect(),
+        None => format!("{h} could not start"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn programs_are_found_in_install_folders_without_rc_files() {
+        let root = std::env::temp_dir().join(format!("rume-bin-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(b.join("claude"), "#!/bin/sh\n").unwrap();
+        fs::write(a.join("codex"), "not runnable").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(b.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(find_bin("claude", &[a.clone(), b.clone()]), Some(b.join("claude")));
+        assert_eq!(find_bin("codex", &[a, b]), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn harness_errors_shrink_to_one_line() {
+        let stack = "Error: spawn /opt/x/codex ENOENT\n    at ChildProcess._handle.onexit (node:internal)\n{ errno: -2 }";
+        assert_eq!(short_error("codex", stack), "codex could not start: Error: spawn /opt/x/codex ENOENT");
+        assert_eq!(short_error("claude", "  \n"), "claude could not start");
+        assert!(short_error("codex", &"x".repeat(500)).chars().count() <= 200);
+    }
+
+}

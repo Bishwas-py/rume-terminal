@@ -1,6 +1,6 @@
 //! Every difference between macOS and Windows lives here. Pure helpers take `win` so both sides stay testable on either machine.
 
-use crate::core::Proc;
+use crate::system::process::Proc;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -384,7 +384,7 @@ pub fn procs() -> Vec<Proc> {
     // macOS keeps ps: it also gives each process its terminal's foreground group, which tells what runs in front of a tab
     #[cfg(unix)]
     if !WINDOWS {
-        return crate::core::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
+        return crate::system::process::parse_ps(&crate::stdout(&["ps", "-axww", "-o", "pid=,ppid=,tpgid=,etime=,command="]));
     }
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     // Rume asks every second. One table kept between calls, and a process's command line read once, not on every call:
@@ -740,8 +740,8 @@ mod tests {
     fn a_program_installed_under_a_folder_with_spaces_is_named_for_itself() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let cmd = own_cmd(&s(&["/Apps Folder/Tools/bin/bash.exe", "--rcfile", "x"]));
-        assert_eq!(crate::core::prog(&cmd), "bash");
-        assert_eq!(crate::core::prog(&own_cmd(&s(&["/Apps Folder/node/node", "/home/me/cli.js"]))), "cli.js");
+        assert_eq!(crate::terminal::tasks::prog(&cmd), "bash");
+        assert_eq!(crate::terminal::tasks::prog(&own_cmd(&s(&["/Apps Folder/node/node", "/home/me/cli.js"]))), "cli.js");
     }
 
     #[test]

@@ -1,4 +1,5 @@
-use crate::{core, git_in, peek_text};
+use crate::expiring::Recent;
+use crate::git_in;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -56,7 +57,7 @@ pub(crate) async fn write_file(path: String, text: String) -> Result<(), String>
 type Listed = (String, Vec<(String, u64)>);
 
 pub(crate) fn project_files(dir: &str) -> Listed {
-    static CACHE: LazyLock<Mutex<HashMap<String, core::Recent<Listed>>>> = LazyLock::new(Default::default);
+    static CACHE: LazyLock<Mutex<HashMap<String, Recent<Listed>>>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap();
     cache.entry(dir.to_string()).or_default().get(Instant::now(), Duration::from_secs(15), || {
         let top = git_in(Path::new(dir))(&["rev-parse", "--show-toplevel"]).trim().to_string();
@@ -100,4 +101,99 @@ pub(crate) fn read_log(path: String, from: u64) -> Result<(String, u64), String>
     let mut buf = Vec::new();
     f.take(1 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
     Ok((String::from_utf8_lossy(&buf).into_owned(), start + buf.len() as u64))
+}
+
+pub fn peek_text(bytes: &[u8], max_lines: usize) -> Option<String> {
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(bytes).lines().take(max_lines).collect::<Vec<_>>().join("\n"))
+}
+
+pub fn rank_files(files: &[(String, u64)], query: &str, limit: usize) -> Vec<String> {
+    let q = query.trim().to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut hits: Vec<(u8, u64, &String)> = files
+        .iter()
+        .filter_map(|(p, at)| {
+            let path = p.to_lowercase();
+            if !words.iter().all(|w| path.contains(w)) {
+                return None;
+            }
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            let stem = name.split('.').next().unwrap_or(name);
+            let tier = if stem == q { 3 } else if words.iter().all(|w| name.contains(w)) { 2 } else { 1 };
+            Some((tier, *at, p))
+        })
+        .collect();
+    hits.sort_by_key(|&(tier, at, _)| std::cmp::Reverse((tier, at)));
+    hits.into_iter().take(limit).map(|h| h.2.clone()).collect()
+}
+
+pub(crate) const IGNORED_DIRS: &[&str] = &["node_modules", "target", "__pycache__", "DerivedData", "Pods", "venv"];
+
+pub fn is_ignored(rel: &Path) -> bool {
+    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    rel.components().any(|c| {
+        let c = c.as_os_str().to_str().unwrap_or("");
+        c.starts_with('.') || IGNORED_DIRS.contains(&c)
+    }) || name.ends_with(".swp") || name.ends_with('~') || name.ends_with(".tmp")
+}
+
+pub fn kind_of(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "svg" | "bmp" | "tiff" | "ico" => "image",
+        "mp4" | "mov" | "webm" | "mkv" | "m4v" | "avi" => "video",
+        "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" => "audio",
+        "pdf" | "doc" | "docx" | "pages" | "rtf" | "key" | "ppt" | "pptx" | "xls" | "xlsx" | "numbers" | "epub" | "srt" => "doc",
+        "md" | "txt" | "html" | "csv" | "json" => "text",
+        "rs" | "py" | "ts" | "js" | "svelte" | "swift" | "go" | "gd" | "c" | "h" | "sh" | "css" | "tsx" | "jsx" => "code",
+        _ => "file",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peek_text_shows_head_and_refuses_binary() {
+        assert_eq!(peek_text(b"a\nb\nc\n", 2), Some("a\nb".into()));
+        assert_eq!(peek_text(b"PNG\0\x01", 40), None);
+    }
+
+    #[test]
+    fn project_files_rank_by_name_then_recency() {
+        let files: Vec<(String, u64)> = [("docs/readme-setup.md", 10), ("README.md", 5), ("src/readme_parser.rs", 50), ("src/app.ts", 99), ("vendor/readme/old.txt", 1)]
+            .iter().map(|(p, t)| (p.to_string(), *t)).collect();
+        assert_eq!(rank_files(&files, "readme", 10), ["README.md", "src/readme_parser.rs", "docs/readme-setup.md", "vendor/readme/old.txt"]);
+        assert_eq!(rank_files(&files, "README", 1), ["README.md"]);
+        assert_eq!(rank_files(&files, "src app", 10), ["src/app.ts"]);
+        assert!(rank_files(&files, "nothing", 10).is_empty());
+        assert!(rank_files(&files, " ", 10).is_empty());
+    }
+
+    #[test]
+    fn ignores_build_and_hidden_paths() {
+        for p in ["node_modules/a.js", ".git/HEAD", "src-tauri/target/x", ".svelte-kit/o.js", "a/__pycache__/b.pyc", ".DS_Store", "x.swp"] {
+            assert!(is_ignored(Path::new(p)), "{p}");
+        }
+        for p in ["out/frame.png", "src/main.rs", "report.pdf"] {
+            assert!(!is_ignored(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind_of(Path::new("a.WEBP")), "image");
+        assert_eq!(kind_of(Path::new("a.mp4")), "video");
+        assert_eq!(kind_of(Path::new("a.wav")), "audio");
+        assert_eq!(kind_of(Path::new("a.pdf")), "doc");
+        assert_eq!(kind_of(Path::new("a.rs")), "code");
+        assert_eq!(kind_of(Path::new("Makefile")), "file");
+    }
 }

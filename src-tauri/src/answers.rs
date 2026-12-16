@@ -1,4 +1,7 @@
-use crate::core::{ago, name_of, Event, Prompt};
+use crate::agents::sessions::Prompt;
+use crate::clock::ago;
+use crate::paths::name_of;
+use crate::storage::activity::Event;
 use crate::intent::matcher::Matcher;
 use serde::Serialize;
 use std::cmp::Reverse;

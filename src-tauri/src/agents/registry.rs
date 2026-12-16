@@ -1,4 +1,9 @@
-use crate::core::{self, Kept, Proc};
+use crate::agents::sessions::Kept;
+use crate::paths::{name_of, path_slug};
+use crate::short_text::one_line;
+use crate::system::process::Proc;
+use crate::system::programs::find_bin;
+use crate::terminal::tasks::{prog, SHELLS};
 use crate::agents::transcript;
 use crate::os;
 use std::collections::HashMap;
@@ -100,7 +105,7 @@ pub fn is_agent(bin: &str) -> bool {
 }
 
 pub fn first_installed_that_answers(dirs: &[PathBuf]) -> Option<&'static Harness> {
-    ALL.iter().find(|h| !h.ask.is_empty() && core::find_bin(h.bin, dirs).is_some())
+    ALL.iter().find(|h| !h.ask.is_empty() && find_bin(h.bin, dirs).is_some())
 }
 
 pub fn bin_dirs(home: &Path) -> Vec<PathBuf> {
@@ -137,7 +142,7 @@ fn same_dir_on(win: bool, a: &str, b: &str) -> bool {
 }
 
 pub(crate) fn of_cmd(cmd: &str) -> Option<&'static Harness> {
-    named(core::prog(cmd)).or_else(|| ALL.iter().find(|h| h.npm.is_some_and(|p| cmd.contains(&format!("/{p}/")))))
+    named(prog(cmd)).or_else(|| ALL.iter().find(|h| h.npm.is_some_and(|p| cmd.contains(&format!("/{p}/")))))
 }
 
 pub fn under(procs: &[Proc], shell: u32) -> Option<(&'static Harness, u32)> {
@@ -163,7 +168,7 @@ pub fn running(procs: &[Proc], shell: u32) -> Option<(Option<&'static Harness>, 
 pub fn foreground(procs: &[Proc], shell: u32) -> Option<&Proc> {
     let front = procs.iter().find(|p| p.pid == shell)?.tpgid;
     if front == 0 {
-        return procs.iter().filter(|p| p.ppid == shell && !core::SHELLS.contains(&core::prog(&p.cmd))).min_by_key(|p| p.secs);
+        return procs.iter().filter(|p| p.ppid == shell && !SHELLS.contains(&prog(&p.cmd))).min_by_key(|p| p.secs);
     }
     procs.iter().find(|p| p.pid == front && front != shell)
 }
@@ -193,7 +198,7 @@ impl Harness {
 
     pub fn folder_dir(&self, home: &Path, folder: &str) -> Option<PathBuf> {
         match self.store {
-            Store::Transcripts(dir) => Some(self.root(home).join(dir).join(core::path_slug(folder))),
+            Store::Transcripts(dir) => Some(self.root(home).join(dir).join(path_slug(folder))),
             _ => None,
         }
     }
@@ -236,7 +241,7 @@ impl Harness {
              order by updated_at_ms desc",
         ).ok()?;
         let rows = q.query_map(rusqlite::params![since_ms as i64, ASKED_BY_RUME.trim()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?))).ok()?;
-        rows.flatten().find(|(_, _, at)| same_dir_on(crate::os::WINDOWS, at, cwd)).map(|(id, name, _)| (id, name.map(|n| core::one_line(&n))))
+        rows.flatten().find(|(_, _, at)| same_dir_on(crate::os::WINDOWS, at, cwd)).map(|(id, name, _)| (id, name.map(|n| one_line(&n))))
     }
 
     fn transcripts(&self, home: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -329,7 +334,7 @@ impl Harness {
         let latest = self.in_folder(home, from, 1).into_iter().next().ok_or("couldn't find this chat's saved history")?;
         let (Some(here), Some(there)) = (self.folder_dir(home, from), self.folder_dir(home, to)) else { return Ok(latest.id) };
         if here == there {
-            return Err(format!("this chat already belongs to {}", core::name_of(to)));
+            return Err(format!("this chat already belongs to {}", name_of(to)));
         }
         std::fs::create_dir_all(&there).map_err(|e| e.to_string())?;
         std::fs::copy(&latest.file, there.join(latest.file.file_name().ok_or("bad session file")?)).map_err(|e| e.to_string())?;

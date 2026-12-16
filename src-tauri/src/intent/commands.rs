@@ -2,7 +2,9 @@ use crate::os::{self, Slash};
 use crate::intent::act::{self, Act, Here, Needs};
 use crate::intent::matcher::{Matcher, Ranked};
 use crate::intent::settings_words::{imperative, settings_patch, SETTINGS_SAYS};
-use crate::{core, git_in, home, or_home, project_tools, saved_path};
+use crate::paths::real_links;
+use crate::projects::tooling::project_tools;
+use crate::{git_in, home, or_home, saved_path};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -40,7 +42,7 @@ fn installed_apps() -> Vec<String> {
 
 pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, needs: Needs) -> Here {
     let dir = PathBuf::from(or_home(folder.into()));
-    let mut h = Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
+    let mut h = Here { folder: folder.into(), seen: real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
     if needs.git {
         let git = git_in(&dir);
         h.git = crate::git().is_some();
