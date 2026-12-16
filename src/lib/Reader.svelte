@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { Text, Transaction } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import { fileIcon } from '$lib/fileicons';
   import { base, keyLabel, mod, within } from '$lib/os.svelte';
   import { createEditor, nextMatch } from '$lib/editor';
   import { markdownHtml } from '$lib/markdown';
-  import { convertFileSrc } from '@tauri-apps/api/core';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import DOMPurify from 'dompurify';
 

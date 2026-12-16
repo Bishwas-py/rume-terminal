@@ -49,7 +49,8 @@
     { label: 'fit to screen', change: () => set('fit_screen', !settings.fit_screen) },
     { label: 'suggestions', change: () => set('suggest_on_open', !settings.suggest_on_open) },
     { label: 'prompt row', change: () => set('prompt_row', !settings.prompt_row) },
-    { label: 'tabs', change: () => set('combined_tabs', !settings.combined_tabs) },    { label: 'folders panel', change: () => onpanel('nav') },
+    { label: 'tabs', change: () => set('combined_tabs', !settings.combined_tabs) },
+    { label: 'folders panel', change: () => onpanel('nav') },
     { label: 'log panel', change: () => onpanel('aside') },
     { label: 'AI', change: () => set('ai', !settings.ai) },
   ];

@@ -12,7 +12,7 @@
 
   export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
   export type Thinking = { key: string; request: string; folder: string; at: number };
-  export type Did ={ done?: string; find?: string; cmd?: string; risky?: boolean; say?: string; unsure?: { id: string; say: string }[] };
+  export type Did = { done?: string; find?: string; cmd?: string; risky?: boolean; say?: string; unsure?: { id: string; say: string }[] };
   type Run = { id: string; key: string; title: string; cmd: string; folder: string; at: number; log: string; doing: string };
   export type Later = { request: string; cmd: string; folder: string; risky: boolean };
   let { extra, start, seed = '', plan, current, tab, screen, harness, agent, icons, thinking, ontune, oncommand, onteach, onlog, onlater, ondone, onpick, onresume, onclose }: {
@@ -175,7 +175,7 @@
   const suggest = (doable: string | null, text: string, tail: string): Item[] =>
     doable && !off(doable) ? [{ kind: 'do', title: `#${doable} ${text}`, sub: `${doable === 'settings' ? 'this changes how Rume looks or works' : 'this asks for something to be done'}. ${tail}`, folder: '' }] : [];
 
-  const fileItem =(p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : `${current}/${p.replace(/^\.\//, '')}` });
+  const fileItem = (p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : `${current}/${p.replace(/^\.\//, '')}` });
 
   async function pick(r: Item) {
     if (r.kind === 'session' && r.path) {

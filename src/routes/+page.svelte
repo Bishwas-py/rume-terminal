@@ -89,8 +89,7 @@
     return true;
   }
   async function openLink(from: string, to: string) {
-    const tab = active[to] ?? to;
-    if (!(await invoke<string | null>('agent_in_tab', { id: tab }).catch(() => null))) {
+    if (!(await invoke<string | null>('agent_in_tab', { id: active[to] ?? to }).catch(() => null))) {
       select(to);
       return void setTimeout(() => invoke('pty_write', { id: active[to] ?? to, data: quoted(from) + ' ' }), 200);
     }
@@ -343,7 +342,8 @@
   const days = $derived(Object.entries(Object.groupBy(log, (e) => dayOf(e.at))));
   const searchExtra = $derived<Item[]>([
     ...projects,
-    ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),  ]);
+    ...Object.values(assets).flat().map((a) => ({ kind: 'file', title: a.name, sub: a.by, folder: a.folder, path: a.path })),
+  ]);
 
   const src = (p: string | null | undefined) => (p ? convertFileSrc(p) : '');
   const nameOf = base;
@@ -682,12 +682,12 @@
     seedQuery = query;
     planAt = plan;
     searching = true;
-    const found = await invoke<{ path: string; name: string; at: number; icon: string | null }[]>('projects', {
+    const listed = await invoke<{ path: string; name: string; at: number; icon: string | null }[]>('projects', {
       roots: roots.map((r) => r.path),
       known: folders.filter((f) => !f.root && !f.transient).map((f) => f.path),
     }).catch(() => []);
-    for (const p of found) extraIcons[p.path] ??= p.icon;
-    projects = found.map((p) => ({ kind: 'project', title: p.name, sub: tilde(p.path.slice(0, -p.name.length - 1)), folder: p.path }));
+    for (const p of listed) extraIcons[p.path] ??= p.icon;
+    projects = listed.map((p) => ({ kind: 'project', title: p.name, sub: tilde(p.path.slice(0, -p.name.length - 1)), folder: p.path }));
     if (os.home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: os.home });
   }
 
@@ -980,7 +980,8 @@
       log: (v) => `log ${v ? 'shown' : 'hidden'}`,
       suggest_on_open: (v) => onOff(v, 'suggestions'),
       prompt_row: (v) => onOff(v, 'project row'),
-      combined_tabs: (v) => (v ? 'every session in one tab bar' : 'each project has its own tabs'),      ai: (v) => onOff(v, 'AI'),
+      combined_tabs: (v) => (v ? 'every session in one tab bar' : 'each project has its own tabs'),
+      ai: (v) => onOff(v, 'AI'),
       bg: (v) => (v ? `background is ${v}` : "theme's own background"),
       font: (v) => (v ? `font is ${v}` : "theme's own font"),
     };
@@ -1064,7 +1065,7 @@
 
   let thinking = $state<Thinking[]>([]);
   async function runCommand(request: string): Promise<Did> {
-    const folder = current ?? '';
+    const folder = current;
     const key = `${folder} :: ${request.toLowerCase().replace(/[^\p{L}\p{N}#@./:~-]+/gu, ' ').trim()}`;
     const same = thinking.find((t) => t.key === key);
     if (same) return { say: `already working on "${same.request}" here, not started twice` };
@@ -1080,7 +1081,7 @@
       await openFolder(path);
       return { done: `opened ${nameOf(path)}` };
     }
-    const here = { request, folder: current ?? '', projects: projects.map((p) => p.folder), seen: onScreen() };
+    const here = { request, folder: current, projects: projects.map((p) => p.folder), seen: onScreen() };
     const u = await invoke<Understood>('understand', here);
     const wordsNeeded = u.act?.kind === 'run' && u.act.value.cmd.includes('git commit');
     const answered = u.act?.kind === 'ask' && u.id.startsWith('git.');
@@ -1137,14 +1138,14 @@
   }
 
   async function teachCommand(request: string, id: string) {
-    return doAct(await invoke<Act>('teach', { request, id, folder: current ?? '', projects: projects.map((p) => p.folder), seen: onScreen() }));
+    return doAct(await invoke<Act>('teach', { request, id, folder: current, projects: projects.map((p) => p.folder), seen: onScreen() }));
   }
 
   const onScreen = () => seenLinks(terms[sid]?.text(400) ?? '');
 
   async function byAgent(request: string) {
     const seen = onScreen();
-    const [cmd, risky] = await invoke<[string, boolean]>('command_for', { request, folder: current ?? '', projects: projects.map((p) => p.folder), seen, harness });
+    const [cmd, risky] = await invoke<[string, boolean]>('command_for', { request, folder: current, projects: projects.map((p) => p.folder), seen, harness });
     const find = cmd.match(/^FIND\s+(.+)$/)?.[1].trim();
     if (find) return { find };
     const open = cmd.match(/^OPEN\s+(\/.+)$/)?.[1].trim();
@@ -1756,7 +1757,7 @@
 {/if}
 
 {#if searching}
-  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} current={current ?? ''} tab={sid ?? ''} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
+  <Search extra={searchExtra} start={scopeAt} seed={seedQuery} plan={planAt} {current} tab={sid} screen={() => terms[sid]?.text(60) ?? ''} harness={agent ?? harness} {agent} {icons} {thinking} ontune={tune} oncommand={runCommand} onteach={teachCommand} onlater={readyLater} ondone={(run, ok) => tell({ kind: 'done', run: { ...run, ok } })} onresume={resumeSession} onlog={(r) => { searching = false; invoke('history_opened', { id: r.id }); logTab(r.id, r.log, r.title); }} onpick={pickResult} onclose={() => { searching = false; terms[sid]?.focus(); }} />
 {/if}
 {#snippet findbox()}
   <div class="findbar">
@@ -1887,7 +1888,8 @@
   .tabcell.lifted button { cursor: grabbing; }
   .tabcell.landing { transition: transform var(--slide) ease; }
   .tabs.settling .tabcell { transition: none; }
-  .tabicon { width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; object-fit: cover; }  .tabcell .x { width: 22px; height: 100%; text-align: center; opacity: 0.5; }
+  .tabicon { width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; object-fit: cover; }
+  .tabcell .x { width: 22px; height: 100%; text-align: center; opacity: 0.5; }
   .tabcell .x:hover { opacity: 1; }
   .screen { position: relative; flex: 1; min-height: 0; }
   .screen.dropping { box-shadow: inset 0 0 0 1px var(--accent); }

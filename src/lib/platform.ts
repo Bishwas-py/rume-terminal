@@ -35,7 +35,7 @@ export function keyFor(keys: Record<string, string>, e: Press): string | undefin
 export const FIELD = 'input, textarea:not(.xterm-helper-textarea), [contenteditable="true"]';
 export const inField = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.(FIELD);
 
-export const rightClick =(pc: boolean, selected: boolean) => (pc ? (selected ? 'copy' : 'paste') : undefined);
+export const rightClick = (pc: boolean, selected: boolean) => (pc ? (selected ? 'copy' : 'paste') : undefined);
 
 export const slash = (p: string) =>
   p.replace(/\\/g, '/').replace(/^\/\/\?\/(UNC\/)?/, (_, unc) => (unc ? '//' : '')).replace(/^([a-z]):/, (_, d: string) => `${d.toUpperCase()}:`);

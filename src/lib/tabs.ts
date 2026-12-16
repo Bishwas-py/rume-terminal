@@ -14,17 +14,17 @@ export function picksTop({ atPrompt, top, height, count, screenH }: { atPrompt: 
   return top + height + tall > screenH ? top - tall : top + height;
 }
 
-export const inside =(path: string, dir: string) => path === dir || path.startsWith(dir + '/');
+export const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + '/');
 
 export const projectAt = (cwd: string, projects: string[]) =>
   projects.filter((p) => inside(cwd, p)).sort((a, b) => b.length - a.length)[0];
 
-export const insertAfter =(items: string[], after: string, id: string) => {
+export const insertAfter = (items: string[], after: string, id: string) => {
   const i = items.indexOf(after);
   return i < 0 ? [...items, id] : items.toSpliced(i + 1, 0, id);
 };
 
-export const dropAt =(centers: number[], from: number, center: number) => centers.filter((c, i) => i !== from && c < center).length;
+export const dropAt = (centers: number[], from: number, center: number) => centers.filter((c, i) => i !== from && c < center).length;
 
 export function shiftOf(i: number, from: number, to: number, width: number) {
   if (from < to && i > from && i <= to) return -width;

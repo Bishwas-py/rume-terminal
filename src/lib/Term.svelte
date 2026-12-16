@@ -14,7 +14,8 @@
   import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/shape';
   import { replay } from '$lib/restore';
-  import { inside } from '$lib/tabs';  import '@xterm/xterm/css/xterm.css';
+  import { inside } from '$lib/tabs';
+  import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
   import { base, slash, tilde, within } from '$lib/os.svelte';
@@ -112,7 +113,7 @@
     };
     const saver = setInterval(save, 3000);
     window.addEventListener('pagehide', save);
-    const send =(data: string) => invoke('pty_write', { id, data }).catch(() => {});
+    const send = (data: string) => invoke('pty_write', { id, data }).catch(() => {});
     el.addEventListener('webkitmouseforcedown', (e) => {
       const screen = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!screen?.height) return;

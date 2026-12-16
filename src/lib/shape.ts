@@ -69,9 +69,9 @@ export function wordAt(line: string, col: number): { text: string; start: number
   return null;
 }
 
-export const opensFiles =(request: string) => /^\s*(?:please\s+)?(?:open|show|view|read|edit|display)\b/i.test(request);
+export const opensFiles = (request: string) => /^\s*(?:please\s+)?(?:open|show|view|read|edit|display)\b/i.test(request);
 
-const most =<T>(xs: T[], ok: (x: T) => boolean) => xs.filter(ok).length >= Math.max(2, Math.ceil(xs.length * 0.8));
+const most = <T>(xs: T[], ok: (x: T) => boolean) => xs.filter(ok).length >= Math.max(2, Math.ceil(xs.length * 0.8));
 
 export function shape(out: string): Shape {
   const text = out.trim();
