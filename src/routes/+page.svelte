@@ -29,12 +29,12 @@
   import { asksForInput } from '$lib/ansi';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
+  import { carryEntry, droppedEntry, segments, type Entry } from '$lib/thoughts';
+  import { imageFiles, saveImage } from '$lib/images';
 
   type Folder = { path: string; name: string; last: string; at: number; icon: string | null; category: string; harness: string; root: boolean; said: string | null; pinned?: boolean; transient?: boolean; missing?: boolean; state?: 'running' | 'waiting' | 'idle'; out?: number };
-  type Entry = { text: string; folder: string; at: number; image?: string; images?: string[] };
 
   const BUILT_IN = ['system', 'paper', 'night', 'focus'];
-  const ENTRY = 'text/x-rume-entry';
   const SEP = '\u0001';
   const folderOf = (id: string) => Object.keys(tabs).find((f) => tabs[f].includes(id)) ?? id.split(SEP)[0];
 
@@ -702,18 +702,15 @@
     const uris = dt.getData('text/uri-list');
     const text = dt.getData('text/plain');
     let paths = files.length || dt.types.includes('Files') ? await invoke<string[]>('dropped_paths').catch(() => []) : [];
-    if (!paths.length) {
-      const images = files.filter((f) => f.type.startsWith('image/'));
-      paths = await Promise.all(images.map(async (f) => invoke<string>('save_image', { bytes: [...new Uint8Array(await f.arrayBuffer())], ext: f.type.split('/')[1] ?? 'png' })));
-    }
+    if (!paths.length) paths = await Promise.all(imageFiles(files).map(saveImage));
     const typed = droppedText(paths, uris, text);
     if (typed) pasteInto(folder, typed);
   }
 
   function dropOnFolder(e: DragEvent, f: Folder) {
     e.preventDefault();
-    const text = e.dataTransfer?.getData(ENTRY);
-    if (text) return pasteInto(f.path, JSON.parse(text));
+    const entry = droppedEntry(e.dataTransfer);
+    if (entry) return pasteInto(f.path, entry);
     if (dragFrom && dragFrom !== f.path) openLink(dragFrom, f.path);
   }
 
@@ -792,13 +789,9 @@
   }
   async function composerPaste(e: ClipboardEvent) {
     e.preventDefault();
-    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+    const files = imageFiles(e.clipboardData?.files ?? []);
     if (!files.length) return void document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? '');
-    for (const file of files) {
-      const bytes = [...new Uint8Array(await file.arrayBuffer())];
-      const path = await invoke<string>('save_image', { bytes, ext: file.type.split('/')[1] ?? 'png' });
-      insertAtCaret([chipNode(path), document.createTextNode(' ')]);
-    }
+    for (const file of files) insertAtCaret([chipNode(await saveImage(file)), document.createTextNode(' ')]);
     renumber();
   }
   function composerClick(e: MouseEvent) {
@@ -807,22 +800,6 @@
     if (t.closest('.x') && chip) { chip.remove(); renumber(); composer?.focus(); }
     else if (chip) preview = chip.dataset.path ?? null;
   }
-  const imagesOf = (e: Entry) => e.images ?? (e.image ? [e.image] : []);
-  const MARK = /\[image (\d+)\]/;
-  function segments(e: Entry) {
-    const imgs = imagesOf(e);
-    const out: { text?: string; image?: string; n?: number }[] = [];
-    if (!MARK.test(e.text)) imgs.forEach((image, i) => out.push({ image, n: i + 1 }));
-    e.text.split(MARK).forEach((s, i) => {
-      if (i % 2 === 0) { if (s) out.push({ text: s }); }
-      else if (imgs[+s - 1]) out.push({ image: imgs[+s - 1], n: +s });
-    });
-    return out;
-  }
-  const dragText = (e: Entry) =>
-    segments(e).map((s) => s.text ?? ` ${s.image!.replaceAll(' ', '\\ ')} `).join('').replace(/\s+/g, ' ').trim();
-  const dragPieces = (e: Entry) =>
-    segments(e).map((s) => s.text?.replace(/\s+/g, ' ') ?? s.image!.replaceAll(' ', '\\ ')).filter((s) => s.trim());
   function forget(e: Entry) {
     log.splice(log.indexOf(e), 1);
     saveLog();
@@ -1555,10 +1532,10 @@
         ondropcapture={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          const t = e.dataTransfer?.getData(ENTRY);
+          const entry = droppedEntry(e.dataTransfer);
           const asset = e.dataTransfer?.getData(ASSET);
           if (asset && current) pasteInto(current, `${shellPath(asset)} `);
-          else if (t && current) pasteInto(current, JSON.parse(t));
+          else if (entry && current) pasteInto(current, entry);
           else if (dragFrom && current && dragFrom !== current) openLink(dragFrom, current);
           else if (!dragFrom && e.dataTransfer && current) dropFromOutside(e.dataTransfer, current);
         }}>
@@ -1656,7 +1633,7 @@
             <h3 class="dim">{day}</h3>
             {#each entries ?? [] as e (e.at + e.text)}
               <div class="entry" role="listitem" draggable="true"
-                ondragstart={(ev) => { dragFrom = ''; ev.dataTransfer?.setData(ENTRY, JSON.stringify(dragPieces(e))); ev.dataTransfer?.setData('text/plain', dragText(e)); }}>
+                ondragstart={(ev) => { dragFrom = ''; carryEntry(ev.dataTransfer, e); }}>
                 <span class="dim stamp">{timeOfDay(e.at)}</span>
                 <div class="grow">
                   <p>{#each segments(e) as s, i (i)}{#if s.image}<button class="chip" title="preview and copy" onclick={() => { preview = s.image!; invoke('copy_image', { path: s.image }); }}><span>image {s.n}</span><img src={src(s.image)} alt="" draggable="false" /></button>{:else}{s.text}{/if}{/each}</p>
