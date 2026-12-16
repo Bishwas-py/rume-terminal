@@ -1,4 +1,12 @@
-use super::*;
+use crate::os::{self, Shell, Slash};
+use crate::{feed_input, find_icon, git, home, is_ignored, name_of, nearest_dir, picks_for, record, saved_path, shell, App, Pick, Session};
+use notify::{EventKind, RecursiveMode, Watcher};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::Condvar;

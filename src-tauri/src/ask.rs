@@ -1,4 +1,11 @@
-use super::*;
+use crate::agents::{live_agent, shell_of};
+use crate::os;
+use crate::harness::{self};
+use crate::{bin_dirs, find_bin, folder_context, home, name_of, named_folder, nearest_dir, or_home, shell_name, short_error, transcript, App, Item};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tauri::State;
 
 pub(crate) fn harness() -> String {
     harness::first_installed_that_answers(&bin_dirs()).map_or_else(shell_name, |h| h.bin.to_string())

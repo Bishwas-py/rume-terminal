@@ -1,4 +1,9 @@
-use super::*;
+use crate::os::{self, Slash};
+use crate::{core, git_in, home, intent, or_home, project_tools, saved_path};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::AppHandle;
 
 static MATCHER: std::sync::OnceLock<Mutex<intent::Matcher>> = std::sync::OnceLock::new();
 
@@ -35,7 +40,7 @@ pub(crate) fn here_in(folder: &str, projects: Vec<String>, seen: Vec<String>, ne
     let mut h = intent::Here { folder: folder.into(), seen: core::real_links(seen, &home()), projects, win: os::WINDOWS, ..Default::default() };
     if needs.git {
         let git = git_in(&dir);
-        h.git = super::git().is_some();
+        h.git = crate::git().is_some();
         h.repo = !git(&["rev-parse", "--git-dir"]).is_empty();
         if h.repo {
             h.branch = git(&["branch", "--show-current"]);

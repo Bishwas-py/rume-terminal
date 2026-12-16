@@ -1,4 +1,9 @@
-use super::*;
+use crate::{core, git_in, peek_text};
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 #[tauri::command]
 pub(crate) async fn peek(path: String) -> String {

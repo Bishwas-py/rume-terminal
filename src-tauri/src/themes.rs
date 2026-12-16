@@ -1,4 +1,9 @@
-use super::*;
+use crate::os::Slash;
+use crate::{intent, notes_files, read_saved, saved_path, theme_from, write_saved, App};
+use notify::{RecursiveMode, Watcher};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const BUILT_IN: &[(&str, &str)] = &[
     ("system.css", include_str!("../themes/system.css")),
