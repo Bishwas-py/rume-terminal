@@ -14,11 +14,11 @@
   import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/shape';
   import { replay } from '$lib/restore';
-  import { inside } from '$lib/tabs';
+  import { inside, joinRelative } from '$lib/paths';
   import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
-  import { base, slash, tilde, within } from '$lib/os.svelte';
+  import { promptLabel, slash } from '$lib/os.svelte';
 
   export type TermApi = {
     write: (d: string, done?: () => void) => void;
@@ -93,7 +93,7 @@
         const links = [...line.matchAll(/(?<![\w/:.@-])(?:file:\/\/\/|~\/|\.{1,2}\/|\/)?(?:[\w@%+-][\w@.%+-]*\/)*[\w@%+-][\w@%+-]*\.[A-Za-z][\w]{0,7}(?![\w/(])/g)].map((m) => ({
           range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
           text: m[0],
-          activate: () => m[0].startsWith('file://') ? openUrl(m[0]).catch(() => {}) : onfile(/^[~/]/.test(m[0]) ? m[0] : `${info.cwd}/${m[0].replace(/^\.\//, '')}`),
+          activate: () => m[0].startsWith('file://') ? openUrl(m[0]).catch(() => {}) : onfile(/^[~/]/.test(m[0]) ? m[0] : joinRelative(info.cwd, m[0])),
         }));
         done(links.length ? links : undefined);
       },
@@ -183,7 +183,6 @@
 
     let info = { status: '0', cwd: folder, branch: '', dirty: false };
     let inputAt: { y: number; x: number } | null = null;
-    const label = (cwd: string) => (cwd === folder ? base(folder) : within(cwd, folder) ? `${base(folder)}/${cwd.slice(folder.length + 1)}` : tilde(cwd));
     const span = (text: string, cls: string) => Object.assign(document.createElement('span'), { textContent: text, className: cls });
     term.parser.registerOscHandler(6973, (data) => {
       const [status, cwd, branch, dirty] = data.split(';');
@@ -215,7 +214,7 @@
         const home = inside(at.cwd, folder);
         if (icon && home) row.append(Object.assign(document.createElement('img'), { src: convertFileSrc(icon), alt: '' }));
         else row.append(Object.assign(document.createElement('span'), { className: 'cat', innerHTML: svg(home ? category : 'folder') }));
-        row.append(span(label(at.cwd), 'name'));
+        row.append(span(promptLabel(at.cwd, folder), 'name'));
         if (at.branch) row.append(span(` ${at.branch}${at.dirty ? '*' : ''}`, 'branch'));
         if (at.status !== '0') row.append(span(` ✗ ${at.status}`, 'fail'));
         extra.then((x) => {

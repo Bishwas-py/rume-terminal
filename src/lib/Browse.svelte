@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
   import { digits } from '$lib/digits';
-  import { base, keyOf } from '$lib/os.svelte';
+  import { keyOf } from '$lib/os.svelte';
+  import { base } from '$lib/paths';
 
   type Child = { path: string; name: string; at: number; icon: string | null };
   type Prompt = { folder: string; text: string; at: number };

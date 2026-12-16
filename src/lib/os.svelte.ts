@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import * as p from './platform';
+import * as paths from './paths';
 
 // win: Windows paths and shells. pc: Windows or Linux, which share Ctrl shortcuts, Rume's own window controls and menus.
 type Platform = { win: boolean; pc: boolean; home: string; machine: string; files: string; shell: string; keys: Record<string, string>; controls: boolean; git_help: [string, string] };
@@ -17,6 +18,7 @@ export const caps = (label: string) => p.caps(os.pc, label);
 export const isKeyLabel = (text: string) => p.isKeyLabel(os.pc, text);
 export const keyFor = (e: KeyboardEvent) => (os.pc ? p.keyFor(os.keys, e) : undefined);
 export const mod = (e: KeyboardEvent | MouseEvent) => (os.pc ? e.ctrlKey : e.metaKey);
-export const slash = (path: string) => (os.win ? p.slash(path) : path);
-export const tilde = (path: string) => p.tilde(os.home, path);
-export const { base, isAbs, within } = p;
+export const slash = (path: string) => (os.win ? paths.slash(path) : path);
+export const tilde = (path: string) => paths.tilde(os.home, path);
+export const untilde = (path: string) => paths.untilde(os.home, path);
+export const promptLabel = (cwd: string, folder: string) => paths.promptLabel(cwd, folder, os.home);

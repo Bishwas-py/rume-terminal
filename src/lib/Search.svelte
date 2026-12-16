@@ -8,7 +8,8 @@
   import { marks, opensFiles } from '$lib/shape';
   import { isQuestion, recents, remembered, whenReady, type Past, type Recent } from '$lib/memory';
   import { fileIcon } from '$lib/fileicons';
-  import { base, isAbs, keyOf, mod, os } from '$lib/os.svelte';
+  import { keyOf, mod, os } from '$lib/os.svelte';
+  import { base, isAbs, joinRelative } from '$lib/paths';
 
   export type Item = { kind: string; title: string; sub: string; folder: string; path?: string };
   export type Thinking = { key: string; request: string; folder: string; at: number };
@@ -175,7 +176,7 @@
   const suggest = (doable: string | null, text: string, tail: string): Item[] =>
     doable && !off(doable) ? [{ kind: 'do', title: `#${doable} ${text}`, sub: `${doable === 'settings' ? 'this changes how Rume looks or works' : 'this asks for something to be done'}. ${tail}`, folder: '' }] : [];
 
-  const fileItem = (p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : `${current}/${p.replace(/^\.\//, '')}` });
+  const fileItem = (p: string): Item => ({ kind: 'file', title: base(p), sub: p, folder: current, path: isAbs(p) ? p : joinRelative(current, p) });
 
   async function pick(r: Item) {
     if (r.kind === 'session' && r.path) {

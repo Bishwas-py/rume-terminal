@@ -18,11 +18,12 @@
   import { svg } from '$lib/categories';
   import { fileIcon } from '$lib/fileicons';
   import { seenLinks } from '$lib/shape';
-  import { base, caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, within } from '$lib/os.svelte';
+  import { caps, isKeyLabel, keyFor, keyOf, os, slash, tilde, untilde } from '$lib/os.svelte';
+  import { base, ownerOf, parentOf, projectAt } from '$lib/paths';
   import { copyText, pasteText } from '$lib/copy.svelte';
   import { inField, rightClick } from '$lib/platform';
   import { ago as agoAt, droppedText, shellPath } from '$lib/format';
-  import { dropAt, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, tabState, working } from '$lib/tabs';
+  import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf, tabState, working } from '$lib/tabs';
   import { selectAllIn } from '$lib/editor';
   import Files, { ASSET, type Asset } from '$lib/Files.svelte';
 
@@ -317,8 +318,7 @@
   const readyLater = (later: Later) => tell({ kind: 'ready', later });
 
   function openFile(path: string, folder?: string) {
-    const owner = folders.filter((f) => within(path, f.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
-    const f = folder ?? owner ?? current;
+    const f = folder ?? ownerOf(path, folders.map((x) => x.path)) ?? current;
     if (!f) return;
     const id = sideTab(f, `file:${path}`, nameOf(path));
     readers[id] = path;
@@ -332,7 +332,7 @@
   }
 
   async function openPrinted(path: string) {
-    const full = path.replace(/^~(?=\/)/, os.home);
+    const full = untilde(path);
     if ((await invoke<string | null>('read_file', { path: full }).catch(() => null)) != null) openFile(full);
   }
   let extraIcons = $state<Record<string, string | null>>({});
@@ -687,7 +687,7 @@
       known: folders.filter((f) => !f.root && !f.transient).map((f) => f.path),
     }).catch(() => []);
     for (const p of listed) extraIcons[p.path] ??= p.icon;
-    projects = listed.map((p) => ({ kind: 'project', title: p.name, sub: tilde(p.path.slice(0, -p.name.length - 1)), folder: p.path }));
+    projects = listed.map((p) => ({ kind: 'project', title: p.name, sub: tilde(parentOf(p.path, p.name)), folder: p.path }));
     if (os.home) projects.push({ kind: 'project', title: '~', sub: 'home', folder: os.home });
   }
 
@@ -1490,7 +1490,7 @@
       <div class="head"><h2>folders</h2><button class="add" onclick={addFolder} aria-label="Add a folder" data-tip={`choose a folder in ${os.files}`}>+</button></div>
       {#if followed.length}
         <div class="followed tiny">
-          <p>{#each followed as [from, to], i (from)}{#if i}<br />{/if}<b>{nameOf(to)}</b> moved to {tilde(to.slice(0, -nameOf(to).length - 1))}, so Rume followed it.{/each}</p>
+          <p>{#each followed as [from, to], i (from)}{#if i}<br />{/if}<b>{nameOf(to)}</b> moved to {tilde(parentOf(to, nameOf(to)))}, so Rume followed it.{/each}</p>
           <button onclick={() => (followed = [])} aria-label="Dismiss">×</button>
         </div>
       {/if}

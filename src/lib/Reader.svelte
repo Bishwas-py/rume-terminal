@@ -4,7 +4,8 @@
   import { Text, Transaction } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import { fileIcon } from '$lib/fileicons';
-  import { base, keyLabel, mod, within } from '$lib/os.svelte';
+  import { keyLabel } from '$lib/os.svelte';
+  import { relativeTo } from '$lib/paths';
   import { createEditor, nextMatch } from '$lib/editor';
   import { markdownHtml } from '$lib/markdown';
   import { openUrl } from '@tauri-apps/plugin-opener';
@@ -90,7 +91,7 @@
     stale = false;
   }
 
-  const rel = $derived(within(path, folder) ? path.slice(folder.length + 1) : path);
+  const rel = $derived(relativeTo(path, folder));
   const saveKey = $derived(keyLabel('CmdOrCtrl+S'));
   const changes = $derived(
     (diff ?? '').split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ |new file mode|similarity|rename )/.test(l)).filter(Boolean),

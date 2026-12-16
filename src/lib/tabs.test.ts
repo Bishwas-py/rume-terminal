@@ -1,24 +1,12 @@
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { dropAt, inside, insertAfter, keepOrder, moved, picksTop, projectAt, shiftOf, tabState, working } from './tabs';
+import { dropAt, insertAfter, keepOrder, moved, picksTop, shiftOf, tabState, working } from './tabs';
 
 test('an agent counts as working only while it prints or waits on you, any other program always does', () => {
   expect(working({ agent: true, quiet: 60_000, waiting: false })).toBe(false);
   expect(working({ agent: true, quiet: 500, waiting: false })).toBe(true);
   expect(working({ agent: true, quiet: 60_000, waiting: true })).toBe(true);
   expect(working({ agent: false, quiet: 60_000, waiting: false })).toBe(true);
-});
-
-test('a folder belongs to the most specific project it sits inside, by whole folder names', () => {
-  const projects = ['/Users/sam/Projects/alpha', '/Users/sam/Projects/beta', '/Users/sam/Projects/alpha/tools/gamma'];
-  expect(projectAt('/Users/sam/Projects/beta', projects)).toBe('/Users/sam/Projects/beta');
-  expect(projectAt('/Users/sam/Projects/beta/src/lib', projects)).toBe('/Users/sam/Projects/beta');
-  expect(projectAt('/Users/sam/Projects/alpha/tools/gamma/x', projects)).toBe('/Users/sam/Projects/alpha/tools/gamma');
-  expect(projectAt('/Users/sam/Projects/alpha-old', projects)).toBeUndefined();
-  expect(projectAt('/tmp', projects)).toBeUndefined();
-  expect(inside('/p/alpha', '/p/alpha')).toBe(true);
-  expect(inside('/p/alpha/src', '/p/alpha')).toBe(true);
-  expect(inside('/p/alpha-old', '/p/alpha')).toBe(false);
 });
 
 test('a new tab lands right after the one you are on, or at the end if that one is unknown', () => {
