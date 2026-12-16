@@ -230,5 +230,4 @@ mod tests {
         assert_eq!(e[0].folder, crate::os::slash(&a));
         assert_eq!(e[1].folder, "");
     }
-
 }

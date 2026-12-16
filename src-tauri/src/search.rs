@@ -184,5 +184,4 @@ mod tests {
         assert!(r.iter().all(|i| i.folder != "airpad"));
         assert!(search(&items, "the a me", 10).is_empty());
     }
-
 }

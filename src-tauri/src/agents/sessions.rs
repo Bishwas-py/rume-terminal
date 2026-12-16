@@ -354,5 +354,4 @@ not json at all
         assert_eq!(usual_folders(&prompts, now, 5), vec!["/a", "/b"]);
         assert_eq!(usual_folders(&prompts, now, 1), vec!["/a"]);
     }
-
 }

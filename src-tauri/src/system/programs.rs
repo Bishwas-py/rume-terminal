@@ -84,5 +84,4 @@ mod tests {
         assert_eq!(short_error("claude", "  \n"), "claude could not start");
         assert!(short_error("codex", &"x".repeat(500)).chars().count() <= 200);
     }
-
 }

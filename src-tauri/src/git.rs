@@ -76,7 +76,6 @@ pub fn repo_in(text: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn git_brief_reads_branch_dirty_and_ahead() {
         assert_eq!(git_brief("## feat/x...origin/feat/x [ahead 2]\n M a.rs\n?? b.rs\n"), Some(("feat/x".into(), 2, 2)));
@@ -103,5 +102,4 @@ mod tests {
         assert_eq!(repo_in("make me a todo app"), None);
         assert_eq!(repo_in("see https://example.com/docs"), None);
     }
-
 }

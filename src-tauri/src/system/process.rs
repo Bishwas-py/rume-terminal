@@ -155,5 +155,4 @@ mod tests {
         let files = "p10\nf1\ntREG\nn/tmp/t/a.output\np11\nf1\ntPIPE\nn->0x1\n";
         assert_eq!(parse_lsof_files(files), HashMap::from([(10, "/tmp/t/a.output".to_string())]));
     }
-
 }

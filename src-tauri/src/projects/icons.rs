@@ -94,5 +94,4 @@ mod tests {
         fs::write(m.path().join("apps/web/static/favicon.png"), b"x").unwrap();
         assert_eq!(find_icon(m.path()), Some(m.path().join("apps/web/static/favicon.png")));
     }
-
 }

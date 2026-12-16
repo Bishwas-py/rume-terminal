@@ -96,5 +96,4 @@ mod tests {
     fn claude_keeps_sessions_under_the_dashed_path() {
         assert_eq!(path_slug("/Users/a/Projects/some.site"), "-Users-a-Projects-some-site");
     }
-
 }

@@ -191,5 +191,4 @@ mod tests {
         let rel: Vec<String> = found.iter().map(|p| p.strip_prefix(d.path()).unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(rel, ["code", "Documents/GitHub"]);
     }
-
 }

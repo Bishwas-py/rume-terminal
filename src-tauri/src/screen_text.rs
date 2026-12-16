@@ -43,11 +43,9 @@ pub fn printed_paths(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn printed_paths_come_out_of_terminal_text() {
         let out = "\x1b[34m/private/tmp/s/tiny.png\x1b[0m\r\nsaved to `~/Desktop/cut.webp`. and (/a/b/notes.md), not /usr/bin or 3/4";
         assert_eq!(printed_paths(out), ["/private/tmp/s/tiny.png", "~/Desktop/cut.webp", "/a/b/notes.md"].map(crate::os::slash));
     }
-
 }

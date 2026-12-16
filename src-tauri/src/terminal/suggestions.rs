@@ -259,5 +259,4 @@ mod tests {
         assert!(!s.iter().any(|c| c == "ls" || c == "clear"));
         assert_eq!(suggest(&e, "/new", None, 90 * DAY, 3)[0], "claude");
     }
-
 }

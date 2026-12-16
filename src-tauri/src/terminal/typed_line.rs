@@ -42,7 +42,6 @@ pub fn feed_input(line: &mut String, data: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn feed_input_returns_line_on_enter_and_handles_backspace() {
         let mut l = String::new();
@@ -57,5 +56,4 @@ mod tests {
             assert_eq!(feed_input(&mut l, &format!("ls{jump}x\r")), None, "{jump:?}");
         }
     }
-
 }

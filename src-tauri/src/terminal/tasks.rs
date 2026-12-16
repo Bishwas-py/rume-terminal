@@ -220,5 +220,4 @@ mod tests {
         let t = find_tasks(&procs, &[(1, "tab1".to_string())], &files, &HashMap::new());
         assert_eq!(t.iter().map(|t| (t.pid, t.by.as_str())).collect::<Vec<_>>(), vec![(3, "claude")]);
     }
-
 }

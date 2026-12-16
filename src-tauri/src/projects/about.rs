@@ -117,5 +117,4 @@ mod tests {
         assert_eq!(remember_about(&mut cache, "/p/gamma", Ok("Mac-first notes app.".into()), String::new()), "mac-first notes app");
         assert_eq!(cache.get("/p/gamma").map(String::as_str), Some("mac-first notes app"));
     }
-
 }

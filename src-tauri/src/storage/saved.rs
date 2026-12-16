@@ -155,5 +155,4 @@ mod tests {
         assert_eq!(back["images"], sent["images"]);
         assert_eq!(back["text"], sent["text"]);
     }
-
 }

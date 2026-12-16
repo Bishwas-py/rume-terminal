@@ -48,5 +48,4 @@ mod tests {
         assert_eq!(masked("run API_KEY=sk-1 --password=hunter2 x"), "run API_KEY=*** --password=*** x");
         assert_eq!(masked("python3 serve.py --port 80"), "python3 serve.py --port 80");
     }
-
 }

@@ -42,5 +42,4 @@ mod tests {
         assert_eq!(cap_about("averyveryverylongsinglewordthatneverends", 32), "");
         assert_eq!(cap_about("none\n\nThe notes only describe a template.", 32), "");
     }
-
 }

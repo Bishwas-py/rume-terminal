@@ -82,5 +82,4 @@ mod tests {
         assert_eq!(std::fs::read_to_string(new.join("saved.json")).unwrap(), "{}");
         assert!(!move_old_data(&root.join("missing"), &root.join("other")));
     }
-
 }

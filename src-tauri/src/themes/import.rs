@@ -176,5 +176,4 @@ mod tests {
         let jsonc = "{\n  // dark\n  \"colors\": {\n    \"editor.background\": \"#101010\",\n    \"editor.foreground\": \"#eeeeee\",\n  },\n}";
         assert!(theme_from("x", jsonc).is_some());
     }
-
 }

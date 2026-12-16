@@ -148,5 +148,4 @@ mod tests {
         fs::write(m.path().join("compose.yaml"), b"").unwrap();
         assert_eq!(project_hints(m.path()), ["make build", "make test", "docker compose up -d"]);
     }
-
 }

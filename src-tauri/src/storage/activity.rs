@@ -58,5 +58,4 @@ mod tests {
         let out = relink_lines(text, "/u/Desktop/orbit", "/u/Projects/orbit");
         assert_eq!(out, "{\"cmd\":\"ls\",\"folder\":\"/u/Projects/orbit\"}\n{\"folder\":\"/u/Desktop/orbit-2\",\"cmd\":\"pwd\"}\nnot json\n");
     }
-
 }

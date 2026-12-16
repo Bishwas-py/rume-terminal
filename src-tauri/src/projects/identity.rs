@@ -180,5 +180,4 @@ mod tests {
             assert_eq!(category(make(files).path()), *want, "{files:?}");
         }
     }
-
 }

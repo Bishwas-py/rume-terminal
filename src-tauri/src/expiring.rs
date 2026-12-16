@@ -23,7 +23,6 @@ impl<T> Expiring<T> {
 mod tests {
     use super::*;
 
-
     #[test]
     fn a_recent_value_is_reused_until_it_goes_stale() {
         let t0 = std::time::Instant::now();
@@ -38,5 +37,4 @@ mod tests {
         assert_eq!(get(ms(1500)), 2);
         assert_eq!(*cache.get(ms(1500), std::time::Duration::ZERO, || 9), 9, "age zero always reads fresh");
     }
-
 }

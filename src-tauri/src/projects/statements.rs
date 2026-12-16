@@ -100,7 +100,6 @@ pub fn fact_line(git: Option<(String, usize, usize)>, last: Option<(&str, u64)>,
 mod tests {
     use super::*;
 
-
     #[test]
     fn fact_line_joins_what_is_known() {
         let now = 10 * crate::clock::HOUR_MS;
@@ -124,5 +123,4 @@ mod tests {
         assert_eq!(folder_key(&st, home.path(), "/p/alpha"), 9000);
         assert_eq!(folder_key(&st, home.path(), "/p/beta"), 0);
     }
-
 }

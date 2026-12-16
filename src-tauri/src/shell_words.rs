@@ -28,5 +28,4 @@ mod tests {
         assert_eq!(bare_command("```\ncd app &&\nnpm i\n```\n"), "cd app &&\nnpm i");
         assert_eq!(bare_command("  open -a 'Some App'  "), "open -a 'Some App'");
     }
-
 }
