@@ -3,6 +3,7 @@ use crate::paths::{mtime, subdirs};
 use crate::projects::icons::icon_of;
 use crate::state::App;
 use crate::storage::activity::Event;
+use crate::system::process::off_main;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ pub(crate) async fn projects(st: State<'_, App>, roots: Vec<String>, known: Vec<
         let v = last.entry(f.clone()).or_default();
         *v = (*v).max(at);
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let roots: Vec<&Path> = roots.iter().map(Path::new).collect();
         let mut out = all_projects(&roots, &known);
         for c in &mut out {

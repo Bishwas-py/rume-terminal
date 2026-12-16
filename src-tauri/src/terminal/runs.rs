@@ -5,7 +5,7 @@ use crate::paths::{home, or_home};
 use crate::state::App;
 use crate::storage::run_log::{change_past, past_state, Past};
 use crate::storage::saved::data_file;
-use crate::system::process::stdout;
+use crate::system::process::{off_main, stdout};
 use crate::system::programs::in_shell;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -40,7 +40,7 @@ pub(crate) struct RunOut {
 pub(crate) async fn running_commands(st: State<'_, App>) -> Result<Vec<RunView>, ()> {
     let live: Vec<(RunView, u32)> = st.runs.lock().unwrap().values_mut()
         .filter_map(|r| matches!(r.child.try_wait(), Ok(None)).then(|| (r.view.clone(), r.child.id()))).collect();
-    let mut list = tauri::async_runtime::spawn_blocking(move || {
+    let mut list = off_main(move || {
         let home = home().slash();
         live.into_iter().map(|(mut v, pid)| {
             let tail = std::fs::read(&v.log).map(|b| String::from_utf8_lossy(&b[b.len().saturating_sub(4096)..]).into_owned()).unwrap_or_default();
@@ -98,7 +98,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
     change_past(&app, |l| l.push(entry));
     let app2 = app.clone();
     let k = key.clone();
-    let status = tauri::async_runtime::spawn_blocking(move || {
+    let status = off_main(move || {
         for _ in 0..30 {
             let st = app2.state::<App>();
             let mut runs = st.runs.lock().unwrap();
@@ -112,8 +112,7 @@ pub(crate) async fn run_command(app: AppHandle, cmd: String, title: String, fold
         }
         None
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     if let Some(ok) = status {
         past_state(&app, &view.id, if ok { "ok" } else { "failed" });
     }

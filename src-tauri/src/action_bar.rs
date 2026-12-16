@@ -1,4 +1,5 @@
-use crate::agents::asking::{ask_harness, bullets, folder_context};
+use crate::agents::asking::{ask_harness, ask_off_main, bullets, folder_context};
+use crate::system::process::off_main;
 use crate::intent::settings_words::settings_patch;
 use crate::os;
 use crate::paths::{home, name_of, or_home, real_links};
@@ -11,7 +12,7 @@ use std::path::Path;
 #[tauri::command]
 pub(crate) async fn command_for(request: String, folder: String, projects: Vec<String>, seen: Vec<String>, harness: String) -> Result<(String, bool), String> {
     let folder = or_home(folder);
-    let reply =tauri::async_runtime::spawn_blocking(move || {
+    let reply = off_main(move || {
         let list: String = projects.iter().take(60).map(|p| format!("- {} ({}) {p}\n", name_of(p), category(Path::new(p)))).collect();
         let seen = real_links(seen, &home());
         let seen = if seen.is_empty() { String::new() } else {
@@ -34,8 +35,7 @@ pub(crate) async fn command_for(request: String, folder: String, projects: Vec<S
         );
         ask_harness(&harness, &prompt)
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await??;
     let cmd = bare_command(&reply);
     if cmd.is_empty() { Err("no command came back".into()) } else { Ok((cmd.clone(), needs_ok(&cmd))) }
 }
@@ -59,7 +59,7 @@ pub(crate) async fn tune(request: String, current: serde_json::Value, themes: Ve
          The user asks: \"{request}\"\n\
          Reply with only a JSON object holding the keys to change and their new values. No prose."
     );
-    let out = tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string())??;
+    let out = ask_off_main(harness, prompt).await?;
     let json = out.find('{').and_then(|a| out.rfind('}').map(|b| &out[a..=b])).ok_or("the model did not return settings")?;
     serde_json::from_str(json).map_err(|e| e.to_string())
 }

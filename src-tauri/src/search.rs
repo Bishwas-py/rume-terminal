@@ -4,12 +4,13 @@ use crate::files::{project_files, rank_files};
 use crate::paths::name_of;
 use crate::state::App;
 use crate::storage::activity::Event;
+use crate::system::process::off_main;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 pub(crate) async fn palette_home(app: AppHandle, current: String) -> Result<Vec<Item>, ()> {
-    let home = tauri::async_runtime::spawn_blocking(move || {
+    let home = off_main(move || {
         let st = app.state::<App>();
         let prompts = st.prompts.lock().unwrap().clone();
         let kept = kept_sessions(&st);
@@ -29,7 +30,7 @@ pub(crate) async fn palette_home(app: AppHandle, current: String) -> Result<Vec<
 
 #[tauri::command]
 pub(crate) async fn find(app: AppHandle, query: String, extra: Vec<Item>, kind: Option<String>, current: Option<String>) -> Result<Vec<Item>, ()> {
-    tauri::async_runtime::spawn_blocking(move || find_now(&app.state::<App>(), query, extra, kind, current)).await.map_err(|_| ())
+    off_main(move || find_now(&app.state::<App>(), query, extra, kind, current)).await.map_err(|_| ())
 }
 
 fn find_now(st: &State<App>, query: String, extra: Vec<Item>, kind: Option<String>, current: Option<String>) -> Vec<Item> {

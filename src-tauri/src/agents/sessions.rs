@@ -5,7 +5,7 @@ use crate::paths::{dir_entries, home, name_of, path_slug};
 use crate::search::{stem, words, FILLER};
 use crate::short_text::one_line;
 use crate::state::App;
-use crate::system::process::alive;
+use crate::system::process::{alive, off_main};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -91,7 +91,7 @@ pub(crate) struct SavedSession {
 
 #[tauri::command]
 pub(crate) async fn folder_sessions(folder: String) -> Vec<SavedSession> {
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         registry::saved_in(&home(), &folder, 12).into_iter()
             .filter(|s| !s.name.is_empty())
             .map(|s| SavedSession { file: s.file.slash(), name: s.name, at: s.at })

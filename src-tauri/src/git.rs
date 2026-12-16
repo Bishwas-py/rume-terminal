@@ -1,4 +1,5 @@
 use crate::os::{self, Slash};
+use crate::system::process::off_main;
 use std::path::{Path, PathBuf};
 
 #[tauri::command]
@@ -10,11 +11,10 @@ pub(crate) async fn clone_repo(text: String, root: String) -> Result<Option<Stri
     }
     let bin = git().ok_or_else(|| os::no_git(os::WINDOWS))?;
     let (r, n) = (root.clone(), name.clone());
-    let out = tauri::async_runtime::spawn_blocking(move || {
+    let out = off_main(move || {
         os::command(bin).args(["clone", &url, &n]).current_dir(&r).output()
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
     .map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

@@ -1,4 +1,5 @@
-use crate::agents::asking::ask_harness;
+use crate::agents::asking::ask_off_main;
+use crate::system::process::off_main;
 use crate::agents::registry;
 use crate::clock::{now, MINUTE_MS};
 use crate::os;
@@ -61,7 +62,7 @@ pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String,
         None if branch.is_empty() || branch == "main" || branch == "master" => None,
         None => {
             let (f, b) = (folder.clone(), branch.clone());
-            let out = tauri::async_runtime::spawn_blocking(move || {
+            let out = off_main(move || {
                 in_shell(&format!("gh pr view {} --json number,url,state", os::sh_arg(&b))).current_dir(&f).output()
             })
             .await;
@@ -73,7 +74,7 @@ pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String,
         }
     };
     let f2 = folder.clone();
-    if let Some(about) = tauri::async_runtime::spawn_blocking(move || recent_work(&f2)).await.ok().flatten() {
+    if let Some(about) = off_main(move || recent_work(&f2)).await.ok().flatten() {
         return Extra { pr, about: Some(about) };
     }
     let mut abouts: HashMap<String, String> = read_json(&abouts_path(&app));
@@ -86,7 +87,7 @@ pub(crate) async fn prompt_extra(app: AppHandle, folder: String, branch: String,
                 Err("too little to go on".to_string())
             } else {
                 let prompt = format!("Here is the start of a project's notes:\n{text}\n\nSay what this project is for in 2 to 5 plain lowercase words, at most {ABOUT_MAX} characters, like \"mac-first notes app\". Describe the product, never the framework or starter template. If the notes do not say what the product is, reply with only: none. No period, no quotes, nothing else.");
-                tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string()).and_then(|r| r)
+                ask_off_main(harness, prompt).await
             };
             let got = remember_about(&mut abouts, &folder, ai, local);
             write_json(&abouts_path(&app), &abouts);

@@ -1,7 +1,7 @@
 use crate::agents::tabs::{procs, run_label};
 use crate::os;
 use crate::state::App;
-use crate::system::process::{parse_lsof_files, stdout, Proc};
+use crate::system::process::{children, descendants, off_main, parse_lsof_files, stdout, Proc};
 use serde::Serialize;
 use std::collections::HashMap;
 use tauri::State;
@@ -15,15 +15,9 @@ pub(crate) async fn folder_tasks(st: State<'_, App>, folder: String, ai: String)
     if shells.is_empty() {
         return Ok(Vec::new());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let procs = procs();
-        let (mut pids, mut stack): (Vec<u32>, Vec<u32>) = (Vec::new(), shells.iter().map(|s| s.0).collect());
-        while let Some(p) = stack.pop() {
-            for c in procs.iter().filter(|c| c.ppid == p) {
-                pids.push(c.pid);
-                stack.push(c.pid);
-            }
-        }
+        let pids = descendants(&children(&procs), &shells.iter().map(|s| s.0).collect::<Vec<_>>());
         if pids.is_empty() {
             return Vec::new();
         }
@@ -37,7 +31,6 @@ pub(crate) async fn folder_tasks(st: State<'_, App>, folder: String, ai: String)
         tasks
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -115,16 +108,9 @@ fn short_cmd(cmd: &str) -> String {
 }
 
 pub fn find_tasks(procs: &[Proc], shells: &[(u32, String)], stdout: &HashMap<u32, String>, listen: &HashMap<u32, Vec<u16>>) -> Vec<Task> {
-    let mut kids: HashMap<u32, Vec<&Proc>> = HashMap::new();
-    for p in procs {
-        kids.entry(p.ppid).or_default().push(p);
-    }
+    let kids = children(procs);
     let ports_under = |pid: u32| {
-        let (mut ports, mut stack) = (Vec::new(), vec![pid]);
-        while let Some(p) = stack.pop() {
-            ports.extend(listen.get(&p).into_iter().flatten());
-            stack.extend(kids.get(&p).into_iter().flatten().map(|c| c.pid));
-        }
+        let mut ports: Vec<u16> = std::iter::once(pid).chain(descendants(&kids, &[pid])).flat_map(|p| listen.get(&p).into_iter().flatten().copied()).collect();
         ports.sort();
         ports.dedup();
         ports

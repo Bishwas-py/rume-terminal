@@ -1,6 +1,7 @@
 use crate::expiring::Recent;
 use crate::git::git_in;
 use crate::paths::mtime;
+use crate::system::process::off_main;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 #[tauri::command]
 pub(crate) async fn peek(path: String) -> String {
-    tauri::async_runtime::spawn_blocking(move || peek_file(&path)).await.unwrap_or_default()
+    off_main(move || peek_file(&path)).await.unwrap_or_default()
 }
 
 pub(crate) fn diff_of(path: &str) -> Option<String> {
@@ -28,7 +29,7 @@ pub(crate) fn diff_of(path: &str) -> Option<String> {
 
 #[tauri::command]
 pub(crate) async fn file_diff(path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || diff_of(&path)).await.ok().flatten()
+    off_main(move || diff_of(&path)).await.ok().flatten()
 }
 
 #[tauri::command]
@@ -38,7 +39,7 @@ pub(crate) fn is_folder(path: String) -> bool {
 
 #[tauri::command]
 pub(crate) async fn read_file(path: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         if std::fs::metadata(&path).ok()?.len() > 4_000_000 {
             return None;
         }

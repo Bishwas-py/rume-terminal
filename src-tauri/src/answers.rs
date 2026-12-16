@@ -4,6 +4,7 @@ use crate::intent::matcher::Matcher;
 use crate::paths::{name_of, or_home};
 use crate::state::App;
 use crate::storage::activity::Event;
+use crate::system::process::off_main;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -172,7 +173,7 @@ static QUESTIONS: std::sync::OnceLock<Matcher> = std::sync::OnceLock::new();
 pub(crate) async fn answer_here(app: AppHandle, query: String, folder: String, today: u64, made: Vec<(String, u64, String)>) -> Option<Answer> {
     let st = app.state::<App>();
     let (events, prompts) = (st.events.lock().unwrap().clone(), st.prompts.lock().unwrap().clone());
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let mut folders: Vec<String> = events.iter().map(|e| e.folder.clone()).chain(prompts.iter().map(|p| p.folder.clone())).collect();
         folders.sort();
         folders.dedup();

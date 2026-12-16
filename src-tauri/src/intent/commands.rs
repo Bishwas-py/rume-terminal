@@ -8,6 +8,7 @@ use crate::git::git_in;
 use crate::paths::{home, or_home};
 use crate::storage::app_files::{read_json, write_json};
 use crate::storage::saved::data_file;
+use crate::system::process::off_main;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -94,7 +95,7 @@ pub(crate) fn is_action(app: AppHandle, query: String) -> Option<&'static str> {
 
 #[tauri::command]
 pub(crate) async fn understand(app: AppHandle, request: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<Understood, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let picked = matcher(&app).lock().unwrap().pick(&request);
         match picked {
             Ok(r) => Understood { act: Some(resolve_here(&r.id, &request, &folder, projects, seen)), id: r.id, unsure: Vec::new() },
@@ -102,12 +103,11 @@ pub(crate) async fn understand(app: AppHandle, request: String, folder: String, 
         }
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: String, projects: Vec<String>, seen: Vec<String>) -> Result<Act, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let mut taught = read_taught(&app);
         taught.retain(|(t, _)| t != &request);
         taught.push((request.clone(), id.clone()));
@@ -116,7 +116,6 @@ pub(crate) async fn teach(app: AppHandle, request: String, id: String, folder: S
         resolve_here(&id, &request, &folder, projects, seen)
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

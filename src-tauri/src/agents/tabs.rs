@@ -6,7 +6,7 @@ use crate::expiring::Recent;
 use crate::files::kind_of;
 use crate::paths::{expand, name_of};
 use crate::secrets::masked;
-use crate::system::process::Proc;
+use crate::system::process::{off_main, Proc};
 use crate::terminal::tasks::{ai_name, prog, run_name};
 use crate::paths::home;
 use crate::state::{tab_folder, App};
@@ -56,13 +56,13 @@ fn clip(app: &AppHandle, text: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) async fn agent_in_tab(st: State<'_, App>, id: String) -> Result<Option<String>, String> {
     let Some(shell) = shell_of(&st, &id) else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || agent_in(shell).map(|(h, _)| h.bin.to_string())).await.map_err(|e| e.to_string())
+    off_main(move || agent_in(shell).map(|(h, _)| h.bin.to_string())).await
 }
 
 #[tauri::command]
 pub(crate) async fn copy_last_block(app: AppHandle, id: String) -> Result<usize, String> {
     let shell = shell_of(&app.state::<App>(), &id);
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let (agent, pid) = live_agent(shell)?;
         let reply = agent.live_transcript(&home(), pid).and_then(|t| transcript::last_reply(&t)).ok_or(format!("couldn't read {}'s last reply", agent.bin))?;
         let text = transcript::last_block(&reply).ok_or(format!("{}'s last reply has no code block", agent.bin))?;
@@ -70,8 +70,7 @@ pub(crate) async fn copy_last_block(app: AppHandle, id: String) -> Result<usize,
         clip(&app, text)?;
         Ok(lines)
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -79,7 +78,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
     let shell = shell_of(&app.state::<App>(), &id);
     let folder = tab_folder(&app.state::<App>(), &id);
     let by = app.state::<App>().last_cmd.lock().unwrap().get(&folder).cloned().unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let Ok((agent, pid)) = live_agent(shell) else { return Ok(Vec::new()) };
         let made = agent.live_transcript_file(&home(), pid).map(|f| transcript::written_paths(&f)).unwrap_or_default();
         let since = agent.live_started(&home(), pid).unwrap_or(0);
@@ -92,8 +91,7 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
             Some(Asset { folder: folder.clone(), path: full.slash(), name: name_of(&p), kind: kind.into(), size: meta.len(), at, by: by.clone() })
         }).take(80).collect())
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -175,12 +173,11 @@ pub(crate) fn name_tab(procs: &[Proc], shell: u32, folder: &str, ai: &str) -> Op
 #[tauri::command]
 pub(crate) async fn tab_names(st: State<'_, App>, ids: Vec<String>, ai: String) -> Result<HashMap<String, Named>, String> {
     let shells: Vec<(String, u32, String)> = ids.into_iter().filter_map(|id| Some((shell_of(&st, &id)?, tab_folder(&st, &id), id)).map(|(s, f, id)| (id, s, f))).collect();
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let procs = procs();
         shells.into_iter().filter_map(|(id, shell, folder)| Some((id, name_tab(&procs, shell, &folder, &ai)?))).collect()
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -196,7 +193,7 @@ pub(crate) struct Busy {
 pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Busy>, String> {
     let Some(shell) = shell_of(&st, &id) else { return Ok(None) };
     let folder = st.sessions.lock().unwrap().get(&id).map(|s| s.folder.clone()).unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let procs = procs();
         let (agent, p) = registry::running(&procs, shell)?;
         Some(match agent {
@@ -209,7 +206,6 @@ pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Bu
         })
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 // ponytail: takes the newest session saved for the chat's folder; two chats of one agent in one folder at once may pick the other one.
@@ -217,13 +213,12 @@ pub(crate) async fn tab_busy(st: State<'_, App>, id: String) -> Result<Option<Bu
 pub(crate) async fn carry_chat(st: State<'_, App>, id: String, to: String) -> Result<(String, String), String> {
     let shell = shell_of(&st, &id);
     let typed: Vec<String> = st.events.lock().unwrap().iter().rev().filter_map(|e| e.cmd.clone()).take(500).collect();
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let (agent, pid) = live_agent(shell)?;
         let cwd = os::cwd_of(&[pid]).remove(&pid).ok_or("couldn't see where this chat runs")?;
         let session = agent.carry(&home(), &cwd, &to)?;
         let recent: Vec<&str> = typed.iter().rev().map(String::as_str).collect();
         agent.resume_command(&recent, &session).map(|cmd| (session, cmd)).ok_or(format!("{} can't resume a chat", agent.bin))
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }

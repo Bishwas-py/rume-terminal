@@ -1,4 +1,5 @@
-use crate::agents::asking::ask_harness;
+use crate::agents::asking::ask_off_main;
+use crate::system::process::off_main;
 use crate::agents::registry;
 use crate::clock::{ago, now};
 use crate::git::{git, git_brief};
@@ -46,7 +47,7 @@ pub(crate) async fn statements(app: AppHandle, folders: Vec<String>, harness: St
         let facts = {
             let last = st.events.lock().unwrap().iter().rev().find(|e| e.folder == folder && e.cmd.is_some()).map(|e| (e.cmd.clone().unwrap_or_default(), e.at));
             let f = folder.clone();
-            let git = tauri::async_runtime::spawn_blocking(move || {
+            let git = off_main(move || {
                 os::command(git()?).args(["--no-optional-locks", "-C", &f, "status", "--porcelain", "--branch"]).output().ok()
                     .filter(|o| o.status.success()).and_then(|o| git_brief(&String::from_utf8_lossy(&o.stdout)))
             }).await.ok().flatten();
@@ -76,8 +77,7 @@ async fn asked_statement(st: &App, folder: &str, harness: &str) -> Option<String
         name_of(folder),
         lines.join("\n")
     );
-    let h = harness.to_string();
-    let text = tauri::async_runtime::spawn_blocking(move || ask_harness(&h, &prompt)).await.ok()?.ok()?;
+    let text = ask_off_main(harness.to_string(), prompt).await.ok()?;
     Some(text.lines().next().unwrap_or("").trim().to_string()).filter(|t| !t.is_empty())
 }
 

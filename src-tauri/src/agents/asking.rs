@@ -10,6 +10,7 @@ use crate::os::Slash;
 use crate::paths::{dir_entries, home, or_home};
 use crate::secrets::masked;
 use crate::state::App;
+use crate::system::process::off_main;
 use crate::system::programs::{bin_dirs, shell_name};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -59,7 +60,7 @@ pub(crate) async fn ready_harness(st: State<'_, App>) -> Result<Option<String>, 
     if let Some(r) = st.ready.lock().unwrap().clone() {
         return Ok(r);
     }
-    let found = tauri::async_runtime::spawn_blocking(|| {
+    let found = off_main(|| {
         let dirs = bin_dirs();
         answering().find(|h| find_bin(h.bin, &dirs).is_some_and(|b| answers(&b, h.ask, "Reply with the single word: ok", Duration::from_secs(40)))).map(|h| h.bin.to_string())
     }).await.unwrap_or(None);
@@ -95,6 +96,10 @@ fn ask_with(h: &str, prompt: &str, args_for: fn(&str) -> Vec<&'static str>, dir:
 
 pub(crate) fn ask_harness(h: &str, prompt: &str) -> Result<String, String> {
     ask_with(h, prompt, harness_args, &home())
+}
+
+pub(crate) async fn ask_off_main(harness: String, prompt: String) -> Result<String, String> {
+    off_main(move || ask_harness(&harness, &prompt)).await?
 }
 
 pub(crate) fn ask_only(h: &str, prompt: &str, dir: &Path) -> Result<String, String> {
@@ -170,7 +175,7 @@ pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: St
     let cmds: Vec<String> = st.events.lock().unwrap().iter().rev().filter(|e| e.folder == folder).filter_map(|e| e.cmd.clone()).take(8).collect();
     let prompts: Vec<String> = st.prompts.lock().unwrap().iter().rev().filter(|p| p.folder == folder).map(|p| p.text.chars().take(200).collect()).take(3).collect();
     let shell = shell_of(&st, &tab);
-    tauri::async_runtime::spawn_blocking(move || {
+    off_main(move || {
         let here = folder_context(Path::new(&folder));
         let mut active = Tab { screen, ..Tab::default() };
         if let Ok((agent, pid)) = live_agent(shell) {
@@ -180,8 +185,7 @@ pub(crate) async fn quick_question(st: State<'_, App>, query: String, folder: St
         let dir = nearest_dir(Path::new(&folder));
         ask_only(&harness, &qq_prompt(&query, &format!("{} ({})", name_of(&folder), dir.display()), &here, &cmds, &prompts, &doing, &active), &dir)
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Result<String, String> {
@@ -194,7 +198,7 @@ async fn ask_snippets(query: String, snippets: Vec<Item>, harness: String) -> Re
     let prompt = format!(
         "Someone is searching their own past work on this Mac.\nQuestion: {query}\n\nClosest matches from a local search:\n{list}\nAnswer in one or two plain sentences: which folder, and what was done there. If nothing fits, say so. No markdown."
     );
-    tauri::async_runtime::spawn_blocking(move || ask_harness(&harness, &prompt)).await.map_err(|e| e.to_string())?
+    ask_off_main(harness, prompt).await
 }
 
 pub fn named_folder(answer: &str, folders: &[String]) -> Option<String> {

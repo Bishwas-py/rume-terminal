@@ -25,7 +25,7 @@ pub(crate) fn dropped_paths() -> Vec<String> {
 #[cfg(windows)]
 #[tauri::command]
 pub(crate) async fn dropped_paths() -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    crate::system::process::off_main(|| {
         for _ in 0..40 {
             if let Some(paths) = os::DROPPED.lock().unwrap().take() {
                 return paths;
