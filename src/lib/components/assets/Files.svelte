@@ -24,6 +24,7 @@
         onclick={() => { picked = a.path; copied = false; failed = ''; }} ondblclick={() => open(a.path)} aria-label={a.name}>
         <span class="pic">
           {#if a.kind === 'image'}<img src={src(a)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).closest('.thumb') as HTMLElement)?.remove()} />
+          {:else if a.kind === 'video' && a.poster}<img src={assetSrc(a.poster, a.at)} alt="" loading="lazy" /><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10" width="10" height="10"><path d="M2.5 1.5v7l6-3.5z" fill="currentColor" /></svg></span>
           {:else if a.kind === 'video'}<video src={src(a)} muted preload="metadata"></video>
           {:else}<span class="dim">.{a.name.split('.').pop() ?? ''}</span>{/if}
         </span>
@@ -51,7 +52,8 @@
   .failed { color: var(--bad); }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .thumb { display: flex; flex-direction: column; gap: 4px; }
-  .pic { aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }
+  .pic { position: relative; aspect-ratio: 3 / 4; border-radius: var(--r); overflow: hidden; background: var(--soft); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--line), 0 1px 4px var(--shade); }
+  .play { position: absolute; width: 26px; height: 26px; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; display: grid; place-items: center; pointer-events: none; }
   .thumb:hover .pic { box-shadow: 0 0 0 1px var(--dim), 0 1px 4px var(--shade); }
   .thumb.picked .pic { box-shadow: 0 0 0 2px var(--accent), 0 1px 4px var(--shade); }
   .pic img, .pic video { width: 100%; height: 100%; object-fit: cover; }
