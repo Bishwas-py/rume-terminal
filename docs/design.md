@@ -59,4 +59,4 @@ In zsh, Rume starts the shell with its own `ZDOTDIR`. It loads the user's `.zshe
 
 1. Semantic search with on-device embeddings (fastembed and sqlite-vec). v0.1 matches words; Enter falls back to the harness for meaning.
 2. Shell integration through OSC 133 for exact command boundaries. v0.1 reads the typed line.
-3. Windows, Linux and store builds.
+3. Store builds: Mac App Store, Windows Store (MSIX) and Flathub.

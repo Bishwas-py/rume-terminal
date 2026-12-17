@@ -1,0 +1,94 @@
+name: Linux
+
+# Tests and builds the Linux packages (.deb, .rpm, AppImage) for x86_64 and arm64 on every pull request.
+# A version tag (v*) also attaches them to that release under fixed names (a manual run can name an existing
+# release instead), so releases/latest/download/Rume-Terminal-x86_64.AppImage and friends always point at the newest.
+# Built on Ubuntu 22.04 so the binaries need nothing newer than glibc 2.35 and run on most current distros.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to attach the packages to, e.g. v0.1.0
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+            deb: amd64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+            deb: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev libayatana-appindicator3-dev libssl-dev libxdo-dev patchelf file
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.arch }}
+
+      - name: Install
+        run: bun install
+
+      - name: Check the page
+        run: bun run check
+
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build the packages
+        # linuxdeploy is itself an AppImage; extracting it avoids needing FUSE on the runner
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: bunx tauri build --bundles deb,rpm,appimage
+
+      - name: Name them for the download links
+        run: |
+          b=src-tauri/target/release/bundle
+          mkdir out
+          cp "$(ls $b/appimage/*.AppImage | head -1)" "out/Rume-Terminal-${{ matrix.arch }}.AppImage"
+          cp "$(ls $b/deb/*.deb | head -1)" "out/rume-terminal_${{ matrix.deb }}.deb"
+          cp "$(ls $b/rpm/*.rpm | head -1)" "out/rume-terminal.${{ matrix.arch }}.rpm"
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rume-Terminal-linux-${{ matrix.arch }}
+          path: out/*
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.ref_name }}
+        # a tag without a release yet gets a draft one, so publishing it stays a person's choice;
+        # the two arch jobs (and the Windows one) may race to create it, so a failed create just re-checks
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --generate-notes || gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" out/* --clobber
