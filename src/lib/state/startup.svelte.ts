@@ -36,8 +36,10 @@ function tick() {
   const now = (clock.now = Date.now());
   for (const f of workspace.folders) if (f.state === 'running' && f.out && now - f.out > 2500) f.state = 'idle';
   for (const s of Object.values(sessionTabs.sess)) if (s.state === 'running' && now - s.out > 2500) s.state = 'idle';
-  if (Math.floor(now / 1000) % 2 === 0) folderActivity.pollTasks();
-  else sessionTabs.readNames();
+  // Linux: each every 4 s, not every 2 s; on WebKitGTK each poll's re-render costs more than on WKWebView or WebView2
+  const slot = Math.floor(now / 1000) % (os.pc && !os.win ? 8 : 2);
+  if (slot % 4 === 0) folderActivity.pollTasks();
+  else if (slot % 4 === 1) sessionTabs.readNames();
 }
 
 async function load(offs: (() => void)[]) {

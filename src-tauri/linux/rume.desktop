@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Terminal
+Comment=A terminal that remembers every folder you work in and shows what your commands made
+Exec={{exec}}
+Icon={{icon}}
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;console;command;prompt;claude;agent;
+StartupNotify=true
+StartupWMClass=rume

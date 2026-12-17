@@ -25,6 +25,27 @@ pub(crate) struct Asset {
     size: u64,
     at: u64,
     by: String,
+    /// Linux: a JPEG frame of a video, because WebKitGTK won't play <video> from the asset protocol; empty otherwise
+    poster: String,
+}
+
+/// One frame of a video as a small JPEG in ~/.cache/rume/posters, made once per file version with ffmpeg.
+/// Empty when ffmpeg is missing or fails; the panel then falls back to <video>.
+fn video_poster(video: &std::path::Path, at: u64) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (video, at).hash(&mut h);
+    let dir = home().join(".cache").join("rume").join("posters");
+    let out = dir.join(format!("{:016x}.jpg", h.finish()));
+    if !out.exists() {
+        let _ = std::fs::create_dir_all(&dir);
+        let ok = os::command("ffmpeg")
+            .args(["-v", "error", "-y", "-ss", "0.8", "-i"]).arg(video)
+            .args(["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4"]).arg(&out)
+            .stdin(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        if !ok || !out.exists() { return String::new(); }
+    }
+    out.slash()
 }
 
 pub(crate) fn procs_within(age: Duration) -> Vec<Proc> {
@@ -88,7 +109,8 @@ pub(crate) async fn session_assets(app: AppHandle, id: String) -> Result<Vec<Ass
             let meta = std::fs::metadata(&full).ok().filter(|m| m.is_file() && m.len() > 0 && matches!(kind, "image" | "video" | "audio" | "doc"))?;
             let at = meta.modified().map_or(0, epoch_ms);
             if at < since { return None; }
-            Some(Asset { folder: folder.clone(), path: full.slash(), name: name_of(&p), kind: kind.into(), size: meta.len(), at, by: by.clone() })
+            let poster = if os::LINUX && kind == "video" { video_poster(&full, at) } else { String::new() };
+            Some(Asset { folder: folder.clone(), path: full.slash(), name: name_of(&p), kind: kind.into(), size: meta.len(), at, by: by.clone(), poster })
         }).take(80).collect())
     })
     .await?

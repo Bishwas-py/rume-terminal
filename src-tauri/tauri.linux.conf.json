@@ -1,0 +1,30 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "shortDescription": "A terminal that remembers every folder you work in",
+    "longDescription": "Rume Terminal remembers every folder you work in and shows what your commands made. Built for running Claude Code and other coding agents side by side.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["procps", "git"],
+        "recommends": ["ffmpeg"],
+        "section": "utils",
+        "desktopTemplate": "linux/rume.desktop"
+      },
+      "rpm": {
+        "depends": ["procps-ng", "git"],
+        "recommends": ["ffmpeg"],
+        "desktopTemplate": "linux/rume.desktop"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

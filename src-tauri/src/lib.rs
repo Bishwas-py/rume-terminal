@@ -88,6 +88,13 @@ fn platform() -> Platform {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Linux on NVIDIA's own driver: WebKitGTK's DMA-BUF renderer often leaves the window blank or crashes it.
+    // Other GPUs keep it, since the fallback path measured slower (AMD/Mesa: ~60% CPU instead of ~45% with an agent running).
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: nothing else runs yet; this is the first line of the program, before GTK or any thread starts.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let builder = tauri::Builder::default();
     // a second launch shows the open window: two copies would each save their own folder list over the other's.
     // The Mac already brings the running app forward, and a preview opened with `open -n` must still start.

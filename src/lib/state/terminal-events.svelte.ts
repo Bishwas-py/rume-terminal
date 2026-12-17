@@ -85,11 +85,27 @@ export function intercept(id: string, e: KeyboardEvent) {
   return false;
 }
 
+// Acks for parsed output, sent together: one call per ~frame instead of one per batch, except when enough
+// has piled up that the reader might be about to wait for room (the Rust side pauses above 384 KB unparsed).
+const unacked: Record<string, number> = {};
+let ackTimer: ReturnType<typeof setTimeout> | undefined;
+function flushAcks() {
+  ackTimer = undefined;
+  for (const [id, bytes] of Object.entries(unacked)) invoke('pty_parsed', { id, bytes }).catch(() => {});
+  for (const id in unacked) delete unacked[id];
+}
+function ack(id: string, bytes: number) {
+  unacked[id] = (unacked[id] ?? 0) + bytes;
+  if (unacked[id] >= 64 * 1024) flushAcks();
+  else ackTimer ??= setTimeout(flushAcks, 16);
+}
+
 export function onPty(id: string, data: string, bytes: number) {
   const t = sessionTabs;
   const cp = commandPicks;
-  heard[id] = Date.now();
-  const parsed = () => invoke('pty_parsed', { id, bytes }).catch(() => {});
+  const now = Date.now();
+  heard[id] = now;
+  const parsed = () => ack(id, bytes);
   if (!terms[id]) parsed();
   terms[id]?.write(data, () => {
     parsed();
@@ -99,17 +115,19 @@ export function onPty(id: string, data: string, bytes: number) {
   });
   const f = workspace.folderAt(t.folderOf(id));
   if (!f) return;
-  f.out = Date.now();
+  // .out is reactive and only compared against seconds-long quiet times; writing it on every batch
+  // re-ran the sidebar and tab bar up to 60 times a second while a program animated
+  if (!f.out || now - f.out > 200) f.out = now;
   const cmds = folderActivity.commands[f.path];
   const s = t.sess[id];
   if (asksForInput(data)) {
     f.state = f.path === workspace.current ? 'idle' : 'waiting';
     if (s) s.state = id === t.sid ? 'idle' : 'waiting';
   } else {
-    if (f.state !== 'waiting' && cmds?.[0] && Date.now() - cmds[0].at < 60000 && s && !s.done) f.state = 'running';
-    if (s && !s.done && s.state !== 'waiting' && Date.now() - s.at < 60000) s.state = 'running';
+    if (f.state !== 'waiting' && cmds?.[0] && now - cmds[0].at < 60000 && s && !s.done) f.state = 'running';
+    if (s && !s.done && s.state !== 'waiting' && now - s.at < 60000) s.state = 'running';
   }
-  if (s) s.out = Date.now();
+  if (s && now - s.out > 200) s.out = now;
 }
 
 export function onCommand(id: string, cmd: string) {
