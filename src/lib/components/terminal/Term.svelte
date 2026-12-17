@@ -6,6 +6,7 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { SearchAddon } from '@xterm/addon-search';
   import { WebLinksAddon } from '@xterm/addon-web-links';
+  import { WebglAddon } from '@xterm/addon-webgl';
   import { wheelLines, wheelReport } from '$lib/wheel';
   import { resizer } from '$lib/resize';
   import { wordAt } from '$lib/view/shape';
@@ -14,7 +15,7 @@
   import '@xterm/xterm/css/xterm.css';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { svg } from '$lib/categories';
-  import { promptLabel, slash } from '$lib/os.svelte';
+  import { os, promptLabel, slash } from '$lib/os.svelte';
   import { openLink } from '$lib/links';
   import { assetSrc } from '$lib/assets';
   import { THEME_CHANGED } from '$lib/app-events';
@@ -47,7 +48,8 @@
 
   onMount(() => {
     const dark = matchMedia('(prefers-color-scheme: dark)');
-    const term = new Terminal({ ...css(), lineHeight: 1.25, cursorBlink: true, scrollback: 20000, allowProposedApi: true, allowTransparency: true,
+    const linux = os.pc && !os.win;
+    const term = new Terminal({ ...css(), lineHeight: 1.25, cursorBlink: true, scrollback: 20000, allowProposedApi: true, allowTransparency: !linux,
       linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false } });
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -68,6 +70,11 @@
     const keep = new SerializeAddon();
     term.loadAddon(keep);
     term.open(el);
+    // Linux (WebKitGTK): draw the terminal with WebGL on the GPU. The DOM renderer kept WebKitWebProcess at 50-70% CPU
+    // while an agent's TUI animated. Falls back to the DOM renderer when WebGL is missing or its context is lost.
+    if (linux) {
+      try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl); } catch { /* no WebGL here */ }
+    }
     const saved = localStorage.getItem(screenKey(id));
     // what the tab showed last time, then a dim rule, so an old screen (say a chat that already ended) doesn't pass for a live one
     const replayed = new Promise<void>((done) => (saved ? term.write(replay(saved), done) : done()));
